@@ -46,7 +46,9 @@ class InvoiceApiRepositoryTest {
             payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes, original
         )
         assertEquals("payment", payload.getString("action"))
-        assertEquals(original, payload.getJSONObject("data").getString("requestId"))
+        // POST /api/manage reads requestId from the top level; the payment schema strips unknown data keys.
+        assertEquals(original, payload.getString("requestId"))
+        assertTrue(!payload.getJSONObject("data").has("requestId"))
         recreated.confirm(payment)
         assertNotEquals(original, recreated.idFor(payment))
     }

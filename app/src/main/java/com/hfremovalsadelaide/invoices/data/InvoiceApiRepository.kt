@@ -38,10 +38,12 @@ class InvoiceApiRepository {
         ): JSONObject = JSONObject()
             .put("action", "payment")
             .put("id", invoiceId)
+            // The server reads the retry ID from the top level, matching the web client.
+            .put("requestId", requestId)
             .put(
                 "data",
                 JSONObject().put("amount", amount).put("date", date).put("reference", reference)
-                    .put("notes", notes).put("requestId", requestId)
+                    .put("notes", notes)
             )
 
         /**
