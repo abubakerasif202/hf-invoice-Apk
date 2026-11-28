@@ -1,9 +1,7 @@
 package com.hfremovalsadelaide.invoices.ui
 
-import android.Manifest
 import android.app.Activity
 import android.net.Uri
-import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JsResult
@@ -84,7 +82,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.hfremovalsadelaide.invoices.R
-import com.hfremovalsadelaide.invoices.pdf.DownloadNotificationHelper
 import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
 import com.hfremovalsadelaide.invoices.pdf.PdfActions
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
@@ -143,11 +140,6 @@ fun WorkspaceScreen(
         callback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
     }
 
-    // Android 13+ notification permission request (non-blocking if declined)
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { /* Downloads always succeed regardless of notification preference */ }
-
     val showSnackbar: (Int) -> Unit = { resId ->
         scope.launch {
             snackbarHostState.showSnackbar(
@@ -185,13 +177,6 @@ fun WorkspaceScreen(
                     showSnackbar(
                         if (opened) R.string.external_link_opened else R.string.error_no_browser
                     )
-                }
-                WorkspaceEvent.RequestNotificationPermissionIfNeeded -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !DownloadNotificationHelper.hasNotificationPermission(context)
-                    ) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
                 }
                 WorkspaceEvent.SessionExpired -> {
                     // Take the user straight to the login page, and say why.

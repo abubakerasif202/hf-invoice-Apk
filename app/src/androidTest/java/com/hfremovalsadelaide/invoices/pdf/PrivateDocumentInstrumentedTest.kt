@@ -17,7 +17,7 @@ import java.io.File
 class PrivateDocumentInstrumentedTest {
 
     private fun document(context: Context): DownloadedDocument {
-        val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
+        val dir = File(context.cacheDir, "private-documents/synthetic").apply { mkdirs() }
         val file = File(dir, "HF-Job-Completion-TEST.pdf").apply { writeBytes("%PDF-1.7\n".toByteArray() + ByteArray(2_000)) }
         return DownloadedDocument(
             fileName = file.name, mimeType = "application/pdf", localFile = file, sizeBytes = file.length(),

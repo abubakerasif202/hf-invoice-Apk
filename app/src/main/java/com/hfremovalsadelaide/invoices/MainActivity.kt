@@ -16,7 +16,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hfremovalsadelaide.invoices.jobs.JobNotifier
 import com.hfremovalsadelaide.invoices.jobs.JobsBackground
-import com.hfremovalsadelaide.invoices.pdf.DownloadNotificationHelper
+import com.hfremovalsadelaide.invoices.pdf.removeLegacyDocumentNotifications
 import com.hfremovalsadelaide.invoices.settings.AppSettings
 import com.hfremovalsadelaide.invoices.settings.PrivacyWindowBinder
 import com.hfremovalsadelaide.invoices.settings.ThemeMode
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
 
-        DownloadNotificationHelper.ensureChannel(this)
+        removeLegacyDocumentNotifications(this)
         JobsBackground.start(this)
         pendingJobId.value = intent?.getStringExtra(JobNotifier.EXTRA_JOB_ID)
 

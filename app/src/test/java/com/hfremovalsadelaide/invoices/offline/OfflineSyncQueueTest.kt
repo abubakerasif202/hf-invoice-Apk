@@ -1,5 +1,8 @@
 package com.hfremovalsadelaide.invoices.offline
 
+import com.hfremovalsadelaide.invoices.auth.AuthRepository
+import com.hfremovalsadelaide.invoices.auth.SessionUser
+import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.network.ApiResult
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
@@ -100,6 +103,49 @@ class OfflineSyncQueueTest {
 
         queue.dismiss(op3.idempotencyKey)
         assertEquals(0, queue.operations.value.size)
+    }
+
+    @Test
+    fun `logout removes departing account data and retains another encrypted queue`() {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store)
+        var departed: String? = null
+        val auth = AuthRepository(store, queue) { departed = it }
+        queue.bindAccount("worker-b")
+        val saved = queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job-b", "Scan", JSONObject())
+        queue.bindAccount("worker-a")
+        queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job-a", "Scan", JSONObject())
+        store.writeText("session_user", SessionUser("worker-a", "A", "", UserRole.MOVER, false, emptySet()).toJson().toString())
+        store.writeText(AuthRepository.snapshotKey("worker-a"), "synthetic snapshot")
+
+        auth.clearLocalSession(explicitLogout = true)
+
+        assertEquals("worker-a", departed)
+        assertNull(auth.cachedUser())
+        assertNull(store.readText(AuthRepository.snapshotKey("worker-a")))
+        assertTrue(queue.operations.value.isEmpty())
+        queue.bindAccount("worker-a")
+        assertTrue(queue.operations.value.isEmpty())
+        queue.bindAccount("worker-b")
+        assertEquals(saved.idempotencyKey, queue.operations.value.single().idempotencyKey)
+    }
+
+    @Test
+    fun `the server can revoke a queued operation and remove its local payload`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store) { body ->
+            val id = body.getJSONArray("operations").getJSONObject(0).getString("idempotencyKey")
+            ApiResult.Success(JSONObject().put("results", JSONArray().put(
+                JSONObject().put("idempotencyKey", id).put("status", "rejected").put("code", "assignment_revoked")
+            )))
+        }
+        queue.bindAccount("worker")
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "job", "Photo", JSONObject().put("photoData", "synthetic sensitive bytes"))
+        val result = queue.flush() as ApiResult.Success
+        assertEquals(1, result.data.rejected)
+        assertEquals(0, result.data.remaining)
+        assertTrue(queue.operations.value.isEmpty())
+        assertEquals("[]", store.readText("offline_queue_worker"))
     }
 
     private fun assertNotNullId(k1: String, k2: String, payload: JSONObject?) {

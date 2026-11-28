@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import androidx.test.core.app.ApplicationProvider
-import com.hfremovalsadelaide.invoices.pdf.DownloadNotificationHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,12 +26,11 @@ class AppConfigurationTest {
     }
 
     @Test
-    fun verifiesBackupDisabledAndNotificationChannelInitializes() {
+    fun verifiesBackupDisabled() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val allowBackup = (context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
         assertEquals(false, allowBackup)
 
-        DownloadNotificationHelper.ensureChannel(context)
     }
 
     @Test

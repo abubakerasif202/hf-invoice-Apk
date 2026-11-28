@@ -111,10 +111,12 @@ class OfflineSyncQueue(
     }
 
     @Synchronized
-    fun clear() {
-        generation++
-        ownerId?.let { store.delete(queueKey(it)) }
-        _operations.value = emptyList()
+    fun clearAccount(accountId: String) {
+        store.delete(queueKey(accountId))
+        if (accountId == ownerId) {
+            generation++
+            _operations.value = emptyList()
+        }
     }
 
     suspend fun flush(): ApiResult<SyncFlushSummary> {
@@ -141,13 +143,11 @@ class OfflineSyncQueue(
             is ApiResult.Success -> synchronized(this) {
                 if (generation != startedAt) return@synchronized ApiResult.AuthRequired
                 val results = res.data.optJSONArray("results") ?: JSONArray()
-                val byKey = mutableMapOf<String, Pair<String, String?>>()
+                val byKey = mutableMapOf<String, JSONObject>()
                 for (i in 0 until results.length()) {
                     val item = results.optJSONObject(i) ?: continue
                     val key = item.optString("idempotencyKey")
-                    val status = item.optString("status")
-                    val err = item.optString("error").takeIf { it.isNotBlank() }
-                    if (key.isNotBlank()) byKey[key] = status to err
+                    if (key.isNotBlank()) byKey[key] = item
                 }
                 var applied = 0
                 var deduped = 0
@@ -155,16 +155,19 @@ class OfflineSyncQueue(
                 var rejected = 0
                 val remainingList = _operations.value.mapNotNull { op ->
                     val outcome = byKey[op.idempotencyKey] ?: return@mapNotNull op
-                    when (outcome.first) {
+                    val error = outcome.optString("error").takeIf { it.isNotBlank() }
+                    when (outcome.optString("status")) {
                         "applied" -> { applied++; null }
                         "deduped" -> { deduped++; null }
                         "conflict" -> {
                             conflicts++
-                            op.copy(status = QueueOpStatus.CONFLICT, error = outcome.second ?: "Server has newer record")
+                            op.copy(status = QueueOpStatus.CONFLICT, error = error ?: "Server has newer record")
                         }
                         else -> {
                             rejected++
-                            op.copy(status = QueueOpStatus.REJECTED, error = outcome.second ?: "Rejected by server")
+                            // A revoked worker must no longer retain this customer payload locally.
+                            if (outcome.optString("code") == "assignment_revoked") null
+                            else op.copy(status = QueueOpStatus.REJECTED, error = error ?: "Rejected by server")
                         }
                     }
                 }

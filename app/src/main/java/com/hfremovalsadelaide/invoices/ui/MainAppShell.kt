@@ -159,7 +159,18 @@ fun MainAppShell(
             initializer {
                 JobsViewModel(
                     gateway = JobsApi,
-                    onSnapshot = { JobsBackground.onSnapshot(appContext, it) },
+                    onSnapshot = { snapshot ->
+                        val account = AuthRepository.readCachedUser(encryptedStore)
+                        if (account != null && account.role.isWorkerOnly) {
+                            val authorizedJobIds = snapshot.jobs.filter { job ->
+                                job.assignmentDetails.orEmpty().any {
+                                    it.staffId == account.id && it.confirmationStatus == "confirmed"
+                                }
+                            }.map { it.id }.toSet()
+                            workspaceViewModel.purgeRevokedJobDocuments(account.id, authorizedJobIds)
+                        }
+                        JobsBackground.onSnapshot(appContext, snapshot)
+                    },
                     onPreferences = { JobsBackground.saveEnabled(appContext, it) },
                     syncQueue = syncQueue,
                     cacheRead = {
@@ -180,10 +191,10 @@ fun MainAppShell(
     )
 
     val authRepository = remember {
-        AuthRepository(encryptedStore, syncQueue) {
+        AuthRepository(encryptedStore, syncQueue) { departingAccount ->
             jobsViewModel.resetAccountState()
             invoicesViewModel.resetAccountState()
-            workspaceViewModel.resetAccountState()
+            workspaceViewModel.resetAccountState(departingAccount)
             clearCameraCaptures(appContext)
             OfflineSyncQueue.cancelSync(appContext)
             JobsBackground.clearAccountState(appContext)

@@ -37,11 +37,24 @@ object ApiClient {
         parse: (String) -> T
     ): ApiResult<T> = request("POST", path, body.toString(), parse)
 
+    internal suspend fun principalForDocumentCookie(cookie: String): ApiResult<String> =
+        request("GET", "/api/auth/me", null, { body ->
+            JSONObject(body).getJSONObject("user").getString("id")
+        }, sessionCookie = cookie)
+
     suspend fun <T> request(
         method: String,
         path: String,
         bodyJson: String?,
         parse: (String) -> T
+    ): ApiResult<T> = request(method, path, bodyJson, parse, sessionCookie = null)
+
+    private suspend fun <T> request(
+        method: String,
+        path: String,
+        bodyJson: String?,
+        parse: (String) -> T,
+        sessionCookie: String?
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         val endpoint = BASE_URL + path
         if (!TrustedOriginPolicy.isTrustedOrigin(endpoint)) {
@@ -50,7 +63,7 @@ object ApiClient {
         var connection: HttpsURLConnection? = null
         try {
             val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
-            val cookieHeader = cookieManager?.getCookie(endpoint)
+            val cookieHeader = sessionCookie ?: cookieManager?.getCookie(endpoint)
             val raw = URL(endpoint).openConnection() as? HttpsURLConnection
                 ?: return@withContext ApiResult.NetworkError()
             connection = raw.apply {
@@ -78,7 +91,7 @@ object ApiClient {
             val setCookies = connection.headerFields?.entries
                 ?.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
                 ?.value
-            if (!setCookies.isNullOrEmpty() && cookieManager != null) {
+            if (sessionCookie == null && !setCookies.isNullOrEmpty() && cookieManager != null) {
                 setCookies.forEach { cookieManager.setCookie(BASE_URL, it) }
                 cookieManager.flush()
             }

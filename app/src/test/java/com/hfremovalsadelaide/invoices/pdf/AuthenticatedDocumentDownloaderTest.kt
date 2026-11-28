@@ -3,6 +3,7 @@ package com.hfremovalsadelaide.invoices.pdf
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.hfremovalsadelaide.invoices.R
+import com.hfremovalsadelaide.invoices.network.ApiResult
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -17,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,20 +42,26 @@ class AuthenticatedDocumentDownloaderTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        cacheDir = File(context.cacheDir, "invoices").apply { deleteRecursively() }
+        cacheDir = File(context.cacheDir, "private-documents").apply { deleteRecursively() }
     }
 
     private fun downloader(
         connection: (URL) -> FakeHttpConnection,
         cookie: (String) -> String? = { "session=abc" },
-        factoryCalls: MutableList<String>? = null
+        factoryCalls: MutableList<String>? = null,
+        accountId: () -> String? = { "synthetic-account" },
+        principalForCookie: suspend (String) -> ApiResult<String> = { ApiResult.Success(accountId().orEmpty()) },
+        requiresJobRevalidation: () -> Boolean = { false }
     ) = AuthenticatedDocumentDownloader(
         context = context,
         connectionFactory = { url ->
             factoryCalls?.add(url.toString())
             connection(url)
         },
-        cookieProvider = cookie
+        cookieProvider = cookie,
+        accountId = accountId,
+        principalForCookie = principalForCookie,
+        requiresJobRevalidation = requiresJobRevalidation
     )
 
     private fun pdfConnection(
@@ -338,8 +346,78 @@ class AuthenticatedDocumentDownloaderTest {
     }
 
     @Test
-    fun invoicePdfsKeepTheirExistingBehaviour() {
+    @Config(sdk = [28, 35])
+    fun invoicePdfsStayPrivateOnBothStorageModels() {
         val outcome = download(downloader({ pdfConnection(it) })) as DownloadOutcome.Success
-        assertFalse(outcome.document.isPrivate)
+        assertTrue(outcome.document.isPrivate)
+        assertFalse(outcome.document.savedToPublicDownloads)
+        assertTrue(outcome.document.localFile.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator))
+    }
+
+    @Test
+    fun eachAccountSeesOnlyItsOwnPrivateDocumentsAndLogoutRevokesTheDepartingCopy() {
+        var account: String? = "account-a"
+        val downloader = downloader({ pdfConnection(it) }, accountId = { account })
+        val a = (download(downloader) as DownloadOutcome.Success).document
+        account = "account-b"
+        assertTrue(downloader.listCachedDocuments().isEmpty())
+        val b = (download(downloader) as DownloadOutcome.Success).document
+        assertEquals(a.fileName, b.fileName)
+        assertNotEquals(a.localFile, b.localFile)
+        assertEquals(b.localFile, downloader.listCachedDocuments().single().localFile)
+        AuthenticatedDocumentDownloader.clearCachedDocuments(context, "account-a")
+        assertFalse(a.localFile.exists())
+        assertTrue(b.localFile.exists())
+        account = null
+        assertTrue(downloader.listCachedDocuments().isEmpty())
+        assertEquals(DownloadOutcome.AuthRequired, download(downloader))
+    }
+
+    @Test
+    fun workerCannotListUnvalidatedJobDocumentsAndRefreshPurgesRevokedFiles() {
+        val account = "synthetic-worker"
+        val jobId = "123e4567-e89b-42d3-a456-426614174000"
+        val downloader = downloader(
+            { pdfConnection(it) },
+            accountId = { account },
+            requiresJobRevalidation = { true }
+        )
+        try {
+            val doc = (download(downloader, completionUrl) as DownloadOutcome.Success).document
+            assertTrue(downloader.listCachedDocuments().isEmpty())
+            AuthenticatedDocumentDownloader.purgeRevokedJobDocuments(context, account, setOf(jobId))
+            assertEquals(doc.localFile, downloader.listCachedDocuments().single().localFile)
+            AuthenticatedDocumentDownloader.purgeRevokedJobDocuments(context, account, emptySet())
+            assertFalse(doc.localFile.exists())
+            assertTrue(downloader.listCachedDocuments().isEmpty())
+            assertTrue(download(downloader, completionUrl) is DownloadOutcome.Failure)
+        } finally {
+            AuthenticatedDocumentDownloader.clearCachedDocuments(context, account)
+        }
+    }
+
+    @Test
+    fun aCookieBelongingToAnotherAccountNeverReachesTheDocumentEndpoint() {
+        val requests = mutableListOf<String>()
+        val downloader = downloader(
+            { pdfConnection(it) },
+            factoryCalls = requests,
+            principalForCookie = { ApiResult.Success("a-different-account") }
+        )
+        assertEquals(DownloadOutcome.AuthRequired, download(downloader))
+        assertTrue(requests.isEmpty())
+        assertTrue(downloader.listCachedDocuments().isEmpty())
+    }
+
+    @Test
+    fun accountChangeDuringDownloadCannotRepopulatePrivateCache() {
+        val downloader = downloader({ pdfConnection(it) })
+        val outcome = runBlocking {
+            downloader.download(url = pdfUrl, expectedMimeType = "application/pdf") {
+                AuthenticatedDocumentDownloader.clearCachedDocuments(context, "synthetic-account")
+            }
+        }
+        assertEquals(DownloadOutcome.AuthRequired, outcome)
+        assertTrue(downloader.listCachedDocuments().isEmpty())
     }
 }
