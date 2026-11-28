@@ -92,6 +92,17 @@ jobs:
           printf '%s\n' "$cert_info" | grep -E 'SHA-256|Signer #1 certificate DN' | tee -a "$GITHUB_STEP_SUMMARY"
           fingerprint=$(printf '%s\n' "$cert_info" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           test "$fingerprint" = cbf41361728b002f46a4b5b88c368411b86055af9c36acdd4b82f65e0e002d91
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+          version_code=$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*$/\1/p' app/build.gradle.kts)
+          version_name=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*$/\1/p' app/build.gradle.kts)
+          test -n "$version_code"
+          test -n "$version_name"
+          printf '%s\n' "$badging" | grep -F "package: name='com.hfremovalsadelaide.invoices' versionCode='$version_code' versionName='$version_name'"
+          if [[ "$badging" == *application-debuggable* ]]; then
+            echo "Signed release APK is debuggable."
+            exit 1
+          fi
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "APK: $apk ($(stat -c%s "$apk") bytes)"
 
       - name: Upload signed release APK
