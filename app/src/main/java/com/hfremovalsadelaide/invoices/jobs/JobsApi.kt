@@ -126,7 +126,16 @@ object JobsApi : JobsGateway {
             assignmentDetails = o.optJSONArray("assignmentDetails")?.let { assignments ->
                 List(assignments.length()) { index ->
                     val assignment = assignments.getJSONObject(index)
-                    JobAssignment(assignment.str("staffId"), assignment.getString("assignee"), assignment.getString("role"))
+                    JobAssignment(
+                        staffId = assignment.str("staffId"),
+                        assignee = assignment.getString("assignee"),
+                        role = assignment.getString("role"),
+                        confirmationStatus = assignment.optString("confirmationStatus", "confirmed").ifBlank { "confirmed" },
+                        workerResponseNote = assignment.optString("workerResponseNote", ""),
+                        workerRespondedAt = assignment.str("workerRespondedAt"),
+                        confirmedBy = assignment.str("confirmedBy"),
+                        confirmedAt = assignment.str("confirmedAt")
+                    )
                 }
             },
             travelNotes = o.optString("travelNotes", ""),
@@ -309,6 +318,28 @@ object JobsApi : JobsGateway {
 
     override suspend fun setPriority(id: String, priority: JobPriority): JobsResult<String> =
         call("POST", "/api/jobs/$id", JSONObject().put("action", "set_priority").put("priority", priority.server)) { JobsResult.Success(it) }
+
+    override suspend fun respondAssignment(id: String, decision: String, note: String): JobsResult<String> =
+        call("POST", "/api/jobs/$id", JSONObject().put("action", "respond_assignment").put("decision", decision).put("note", note)) {
+            JobsResult.Success(it)
+        }
+
+    override suspend fun approveAssignment(
+        id: String,
+        staffId: String?,
+        assignee: String,
+        decision: String,
+        note: String
+    ): JobsResult<String> = call(
+        "POST",
+        "/api/jobs/$id",
+        JSONObject()
+            .put("action", "approve_assignment")
+            .put("staffId", staffId ?: JSONObject.NULL)
+            .put("assignee", assignee)
+            .put("decision", decision)
+            .put("note", note)
+    ) { JobsResult.Success(it) }
 
     override suspend fun cancelBooking(id: String, reason: String): JobsResult<String> =
         call("POST", "/api/jobs/$id", JSONObject().put("action", "cancel").put("reason", reason)) { JobsResult.Success(it) }

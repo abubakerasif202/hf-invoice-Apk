@@ -1,0 +1,601 @@
+package com.hfremovalsadelaide.invoices.ui.more
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Assistant
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.jobs.Job
+import com.hfremovalsadelaide.invoices.ui.PlatformUiState
+import com.hfremovalsadelaide.invoices.ui.PlatformViewModel
+import com.hfremovalsadelaide.invoices.ui.components.EmptyStateCard
+import com.hfremovalsadelaide.invoices.ui.components.HfSectionCard
+import com.hfremovalsadelaide.invoices.ui.components.StatusBadge
+import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
+import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import java.time.LocalDate
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SubcontractorPortalScreen(
+    state: PlatformUiState,
+    vm: PlatformViewModel,
+    assignedJobs: List<Job>,
+    onOpenJob: (String) -> Unit,
+    onRespondAssignment: (jobId: String, decision: String) -> Unit,
+    onDownloadStatementPdf: (statementId: String) -> Unit
+) {
+    val userId = state.user?.id
+    val profile = state.subcontractors.firstOrNull { it.staffId == userId } ?: state.subcontractors.firstOrNull()
+    var showAvailabilityDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().testTag("subcontractor_portal_screen")
+    ) {
+        item {
+            HfSectionCard(title = "My Compliance & Terms") {
+                if (profile == null) {
+                    Text(
+                        "No subcontractor business profile recorded yet. Contact dispatch/admin to update licence and insurance.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    Text(profile.companyName.ifBlank { state.user?.name ?: "Subcontractor" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Contact: ${profile.contactName.ifBlank { state.user?.name ?: "-" }} (${profile.contactPhone.ifBlank { "-" }}) · Licence: ${profile.licenceNumber.ifBlank { "Not set" }}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Insurance: ${profile.insuranceProvider.ifBlank { "Not set" }} (${profile.insurancePolicy.ifBlank { "-" }}) · Expiry: ${profile.insuranceExpiry ?: "Not set"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (profile.insuranceExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                    if (profile.insuranceExpired) {
+                        Text("Insurance has expired — upload/provide current certificate to remain eligible for dispatch.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                    } else if (profile.insuranceExpiringSoon) {
+                        Text("Insurance expires within 30 days.", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    }
+                    profile.paymentTermsDays?.let {
+                        Text("Payment terms: Net $it days", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        item {
+            HfSectionCard(
+                title = "My Unavailability / Leave",
+                trailing = {
+                    OutlinedButton(onClick = { showAvailabilityDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(4.dp))
+                        Text("Add")
+                    }
+                }
+            ) {
+                if (state.myAvailability.isEmpty()) {
+                    Text("No unavailability blocks recorded.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    state.myAvailability.forEach { a ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${a.kind.uppercase()} · ${a.startsOn} to ${a.endsOn}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                if (a.note.isNotBlank()) Text(a.note, style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { vm.removeOwnAvailability(a.id) }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            HfSectionCard(title = "Assigned Jobs & Confirmation (${assignedJobs.size})") {
+                if (assignedJobs.isEmpty()) {
+                    Text("No active assigned jobs.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    assignedJobs.forEach { job ->
+                        val myAssign = job.assignmentDetails.orEmpty().firstOrNull { it.staffId == userId }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(job.title.ifBlank { "Booking" }, fontWeight = FontWeight.Bold)
+                                Text("${job.serviceDate ?: "-"} · ${job.truck ?: "Truck TBC"}", style = MaterialTheme.typography.bodySmall)
+                                myAssign?.let {
+                                    Text("Status: ${it.confirmationStatus.replace('_', ' ')}", style = MaterialTheme.typography.labelSmall)
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { onOpenJob(job.id) }) { Text("Open Job Sheet") }
+                                    if (myAssign != null && myAssign.confirmationStatus in listOf("pending_acceptance", "worker_declined")) {
+                                        Button(
+                                            onClick = { onRespondAssignment(job.id, "accept") },
+                                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                        ) { Text("Accept") }
+                                        OutlinedButton(onClick = { onRespondAssignment(job.id, "decline") }) { Text("Decline") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val stmts = state.timesheets?.statements.orEmpty()
+            HfSectionCard(title = "My Payment Statements (${stmts.size})") {
+                if (stmts.isEmpty()) {
+                    Text("No payment statements issued yet.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    stmts.forEach { st ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${st.statementNumber} · ${st.status.uppercase()}", fontWeight = FontWeight.SemiBold)
+                                Text("${st.periodStart} to ${st.periodEnd} · $${st.totalPayable}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            OutlinedButton(onClick = { onDownloadStatementPdf(st.id) }) { Text("PDF") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAvailabilityDialog) {
+        AddAvailabilityDialog(
+            onDismiss = { showAvailabilityDialog = false },
+            onSave = { kind, startsOn, endsOn, note ->
+                showAvailabilityDialog = false
+                vm.saveOwnAvailability(kind, startsOn, endsOn, note)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
+    val canWrite = state.user?.can("crm.manage") == true
+    val snap = state.enquiries
+    var showImport by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().testTag("enquiry_inbox_screen")) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (canWrite) {
+                Button(
+                    onClick = { showImport = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Import Email Enquiry")
+                }
+                OutlinedButton(onClick = { vm.syncGmailEnquiries() }) {
+                    Text(if (snap?.gmailConfigured == true) "Sync Gmail (Read-Only)" else "Check Gmail Inbox")
+                }
+            }
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item {
+                HfSectionCard(title = "Untrusted Input Policy") {
+                    Text(
+                        "Incoming email enquiries are parsed as untrusted plain text. Staff review is required before creating any quotation; no automatic replies are sent.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            val list = snap?.enquiries.orEmpty()
+            if (list.isEmpty()) {
+                item { EmptyStateCard(Icons.Rounded.MailOutline, "No email enquiries", "Import or sync Gmail enquiries for review.") }
+            } else {
+                items(list, key = { it.id }) { e ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(e.subject.ifBlank { "(No subject)" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                StatusBadge(e.status.replace('_', ' '), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                            Text("From: ${e.senderName.ifBlank { e.senderEmail }} (${e.senderEmail})", style = MaterialTheme.typography.bodySmall)
+                            if (e.parsedPickup.isNotBlank() || e.parsedDelivery.isNotBlank() || e.parsedDate != null) {
+                                Text(
+                                    "Extracted (untrusted): ${e.parsedDate ?: "Date TBC"} · ${e.parsedPickup} → ${e.parsedDelivery}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (e.rawExcerpt.isNotBlank()) {
+                                Text(e.rawExcerpt.take(260), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (canWrite && e.status == "pending_review") {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { vm.convertEnquiryToQuote(e.id) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                    ) { Text("Create Quote Draft") }
+                                    OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "archived") }) { Text("Archive") }
+                                    OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "spam") }) { Text("Spam") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showImport) {
+        ImportEnquiryDialog(
+            onDismiss = { showImport = false },
+            onSave = { from, subject, body ->
+                showImport = false
+                vm.ingestEnquiry(from, subject, body)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AssistantBriefingScreen(
+    state: PlatformUiState,
+    vm: PlatformViewModel,
+    onOpenJob: (String) -> Unit
+) {
+    val briefing = state.assistant
+    val push = briefing?.pushStatus ?: state.pushStatus
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().testTag("assistant_briefing_screen")
+    ) {
+        item {
+            HfSectionCard(title = "Push & Alert Delivery Status") {
+                val opLabel = if (push?.operational == true) "Push Verified & Operational" else "In-App & Local Polling Only"
+                StatusBadge(
+                    opLabel,
+                    if (push?.operational == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    if (push?.operational == true) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(push?.note ?: "Checking notification channel status…", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.verifyPushDelivery() }) { Text("Verify Push Delivery") }
+                    if (state.user?.can("jobs.assign") == true) {
+                        Button(
+                            onClick = { vm.refreshNotificationsOnServer(); vm.loadAssistant() },
+                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                        ) { Text("Run Operational Scan") }
+                    }
+                }
+            }
+        }
+
+        if (briefing == null) {
+            item { EmptyStateCard(Icons.Rounded.Assistant, "Briefing not loaded", "Tap Run Operational Scan or refresh.") }
+        } else {
+            item {
+                HfSectionCard(title = "Today's Operations Digest (${briefing.adelaideDate})") {
+                    Text(
+                        "${briefing.totalItems} item(s) · ${briefing.highPriorityCount} high priority",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Unassigned jobs: ${briefing.unassignedUpcomingJobs} · Assignment approvals: ${briefing.pendingAssignmentApprovals} · Enquiries: ${briefing.pendingEnquiries} · Portal reviews: ${briefing.pendingPortalSubmissions}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            items(briefing.items, key = { it.id }) { item ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            StatusBadge(item.severity.uppercase(), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        Text(item.detail, style = MaterialTheme.typography.bodySmall)
+                        if (item.targetType == "job") {
+                            OutlinedButton(onClick = { onOpenJob(item.targetId) }) { Text("Open Job") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel) {
+    val rec = state.reconciliation
+    val canWrite = state.user?.can("invoices.manage") == true
+    val canWages = state.user?.can("wages.manage") == true
+    var showAddEntry by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().testTag("reconciliation_screen")) {
+        if (canWrite) {
+            Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                Button(
+                    onClick = { showAddEntry = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Record Bank Entry")
+                }
+            }
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (rec == null) {
+                item { EmptyStateCard(Icons.Rounded.AccountBalance, "No reconciliation data", "Refresh to load invoice and bank ledger.") }
+            } else {
+                item {
+                    HfSectionCard(title = "Cash vs Invoiced Ledger (AUD)") {
+                        Text(rec.policyNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MetricRow("Issued Invoiced Total", "$${rec.summary.issuedInvoicedTotal}")
+                        MetricRow("Collected Cash (Payments)", "$${rec.summary.collectedCashTotal}")
+                        MetricRow("Outstanding Receivables", "$${rec.summary.outstandingReceivables}")
+                        MetricRow("Subcontractor Approved Payables", "$${rec.summary.subcontractorApprovedPayables}")
+                        MetricRow("Subcontractor Paid Total", "$${rec.summary.subcontractorPaidTotal}")
+                    }
+                }
+                items(rec.entries, key = { it.id }) { entry ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${entry.direction.uppercase()} · $${entry.amount}", fontWeight = FontWeight.Bold)
+                                StatusBadge(entry.status, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                            Text("${entry.occurredOn} · ${entry.counterparty.ifBlank { "Bank entry" }} · Ref: ${entry.reference.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
+                            if (canWrite && entry.status == "unmatched") {
+                                if (entry.direction == "inbound") {
+                                    val candidate = rec.openInvoices.firstOrNull {
+                                        (it.balance.toDoubleOrNull() ?: 0.0) >= (entry.amount.toDoubleOrNull() ?: 0.0)
+                                    }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        candidate?.let { inv ->
+                                            Button(
+                                                onClick = { vm.matchBankEntryToInvoice(entry.id, inv.id) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                            ) { Text("Match ${inv.number}") }
+                                        }
+                                        OutlinedButton(onClick = { vm.ignoreBankEntry(entry.id) }) { Text("Ignore") }
+                                    }
+                                } else if (canWages) {
+                                    val stmt = rec.unpaidStatements.firstOrNull { it.totalPayable == entry.amount }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        stmt?.let { st ->
+                                            Button(
+                                                onClick = { vm.matchBankEntryToStatement(entry.id, st.id, entry.reference) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                            ) { Text("Settle ${st.statementNumber}") }
+                                        }
+                                        OutlinedButton(onClick = { vm.ignoreBankEntry(entry.id) }) { Text("Ignore") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddEntry) {
+        RecordBankEntryDialog(
+            onDismiss = { showAddEntry = false },
+            onSave = { dir, date, amt, ref, party, notes ->
+                showAddEntry = false
+                vm.recordBankEntry(dir, date, amt, ref, party, notes)
+            }
+        )
+    }
+}
+
+@Composable
+internal fun DocumentCenterScreen(
+    state: PlatformUiState,
+    onDownloadDocument: (url: String, mimeType: String) -> Unit
+) {
+    var category by remember { mutableStateOf("all") }
+    val docs = remember(state.documents, category) {
+        if (category == "all") state.documents else state.documents.filter { it.category == category }
+    }
+    Column(Modifier.fillMaxSize().testTag("document_center_screen")) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("all" to "All", "invoice" to "Invoices", "quote" to "Quotes", "job_sheet" to "Job Sheets", "completion" to "Completion", "statement" to "Statements")
+                .forEach { (key, label) ->
+                    FilterChip(selected = category == key, onClick = { category = key }, label = { Text(label) })
+                }
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (docs.isEmpty()) {
+                item { EmptyStateCard(Icons.Rounded.FolderOpen, "No documents in this category", "Authorized PDFs and exports appear here.") }
+            } else {
+                items(docs, key = { it.id }) { d ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(d.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            OutlinedButton(onClick = { onDownloadDocument(d.url, d.mimeType) }) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text(if (d.mimeType == "text/csv") "CSV" else "PDF")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddAvailabilityDialog(
+    onDismiss: () -> Unit,
+    onSave: (kind: String, startsOn: String, endsOn: String, note: String) -> Unit
+) {
+    var kind by remember { mutableStateOf("unavailable") }
+    var startsOn by remember { mutableStateOf(LocalDate.now().toString()) }
+    var endsOn by remember { mutableStateOf(LocalDate.now().toString()) }
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Record Unavailability") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("unavailable", "leave", "sick").forEach { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k) })
+                    }
+                }
+                OutlinedTextField(startsOn, { startsOn = it }, label = { Text("Starts on (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(endsOn, { endsOn = it }, label = { Text("Ends on (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text("Reason / note") })
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(kind, startsOn.trim(), endsOn.trim(), note.trim()) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun ImportEnquiryDialog(
+    onDismiss: () -> Unit,
+    onSave: (from: String, subject: String, body: String) -> Unit
+) {
+    var from by remember { mutableStateOf("") }
+    var subject by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import Untrusted Email Enquiry") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(from, { from = it }, label = { Text("From (Name <email>)") }, singleLine = true)
+                OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, singleLine = true)
+                OutlinedTextField(body, { body = it }, label = { Text("Email content (sanitized as untrusted text)") }, minLines = 4)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(from.trim(), subject.trim(), body) },
+                enabled = from.isNotBlank() && subject.isNotBlank()
+            ) { Text("Import for Review") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun RecordBankEntryDialog(
+    onDismiss: () -> Unit,
+    onSave: (direction: String, occurredOn: String, amount: String, reference: String, counterparty: String, notes: String) -> Unit
+) {
+    var direction by remember { mutableStateOf("inbound") }
+    var occurredOn by remember { mutableStateOf(LocalDate.now().toString()) }
+    var amount by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var counterparty by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Record External Bank Entry") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = direction == "inbound", onClick = { direction = "inbound" }, label = { Text("Inbound Receipt") })
+                    FilterChip(selected = direction == "outbound", onClick = { direction = "outbound" }, label = { Text("Outbound Transfer") })
+                }
+                OutlinedTextField(occurredOn, { occurredOn = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(amount, { amount = it }, label = { Text("Amount AUD") }, singleLine = true)
+                OutlinedTextField(reference, { reference = it }, label = { Text("Bank reference") }, singleLine = true)
+                OutlinedTextField(counterparty, { counterparty = it }, label = { Text("Customer / Subcontractor") }, singleLine = true)
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(direction, occurredOn.trim(), amount.trim(), reference.trim(), counterparty.trim(), notes.trim()) },
+                enabled = amount.trim().toDoubleOrNull()?.let { it > 0 } == true
+            ) { Text("Save Entry") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

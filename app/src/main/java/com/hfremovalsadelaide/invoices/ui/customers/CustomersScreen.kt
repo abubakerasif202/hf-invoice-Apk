@@ -456,7 +456,7 @@ fun CustomersScreen(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(sub.payloadSummary, style = MaterialTheme.typography.bodySmall)
-                                            if (sub.status == "pending" && canWrite) {
+                                            if (sub.status == "pending_review" && canWrite) {
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
                                                         onClick = { platformViewModel.reviewPortalSubmission(sub.id, "approved") },
@@ -465,6 +465,32 @@ fun CustomersScreen(
                                                     OutlinedButton(
                                                         onClick = { platformViewModel.reviewPortalSubmission(sub.id, "rejected") }
                                                     ) { Text("Decline") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            HfSectionCard(title = "Active Customer Portal Links") {
+                                val links = crm?.portalLinks.orEmpty().filter { it.revokedAt == null }
+                                if (links.isEmpty()) {
+                                    Text("No active portal links.", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    links.forEach { link ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(link.customerName.ifBlank { "Customer" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                Text("Expires: ${link.expiresAt.take(10)}", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            if (canWrite) {
+                                                OutlinedButton(onClick = { platformViewModel.revokePortalLink(link.id) }) {
+                                                    Text("Revoke")
                                                 }
                                             }
                                         }

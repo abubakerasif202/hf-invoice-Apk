@@ -4,15 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hfremovalsadelaide.invoices.auth.AuthRepository
 import com.hfremovalsadelaide.invoices.auth.SessionUser
+import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.data.AnalyticsSnapshot
+import com.hfremovalsadelaide.invoices.data.AssistantBriefingRecord
+import com.hfremovalsadelaide.invoices.data.AvailabilityEntryRecord
 import com.hfremovalsadelaide.invoices.data.CrmSnapshot
 import com.hfremovalsadelaide.invoices.data.CustomerSummary
+import com.hfremovalsadelaide.invoices.data.DocumentCenterEntryRecord
 import com.hfremovalsadelaide.invoices.data.DuplicateCustomerMatch
+import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
 import com.hfremovalsadelaide.invoices.data.FleetSnapshot
 import com.hfremovalsadelaide.invoices.data.NotificationFeedItem
+import com.hfremovalsadelaide.invoices.data.OperationsRepository
 import com.hfremovalsadelaide.invoices.data.PlatformRepository
 import com.hfremovalsadelaide.invoices.data.PricingPolicyRecord
 import com.hfremovalsadelaide.invoices.data.PricingRepository
+import com.hfremovalsadelaide.invoices.data.PushDeliveryStatusRecord
 import com.hfremovalsadelaide.invoices.data.QuotationRepository
 import com.hfremovalsadelaide.invoices.data.QuoteDetailPayload
 import com.hfremovalsadelaide.invoices.data.QuoteDraftStore
@@ -23,6 +30,7 @@ import com.hfremovalsadelaide.invoices.data.QuoteServiceDayDraft
 import com.hfremovalsadelaide.invoices.data.QuoteWizardDraft
 import com.hfremovalsadelaide.invoices.data.QuoteWizardStop
 import com.hfremovalsadelaide.invoices.data.RateCard
+import com.hfremovalsadelaide.invoices.data.ReconciliationOverviewRecord
 import com.hfremovalsadelaide.invoices.data.ServiceCatalogueItem
 import com.hfremovalsadelaide.invoices.data.ServiceUnit
 import com.hfremovalsadelaide.invoices.data.GstTreatment
@@ -52,10 +60,15 @@ import java.time.LocalDate
 enum class MoreSection {
     HUB,
     STAFF,
+    SUBCONTRACTOR_PORTAL,
     FLEET,
     PRICING,
     TIMESHEETS,
+    RECONCILIATION,
     ANALYTICS,
+    DOCUMENTS,
+    ENQUIRIES,
+    ASSISTANT,
     NOTIFICATIONS,
     OFFLINE_QUEUE,
     WORKSPACE
@@ -91,6 +104,12 @@ data class PlatformUiState(
     val timesheets: TimesheetsSnapshot? = null,
     val analytics: AnalyticsSnapshot? = null,
     val notifications: List<NotificationFeedItem> = emptyList(),
+    val pushStatus: PushDeliveryStatusRecord? = null,
+    val myAvailability: List<AvailabilityEntryRecord> = emptyList(),
+    val enquiries: EnquiriesSnapshot? = null,
+    val assistant: AssistantBriefingRecord? = null,
+    val reconciliation: ReconciliationOverviewRecord? = null,
+    val documents: List<DocumentCenterEntryRecord> = emptyList(),
     val loadingModule: Boolean = false,
     val lastInviteOrResetToken: String? = null,
     val portalLinkPreview: String? = null,
@@ -344,7 +363,12 @@ class PlatformViewModel(
             val savedDraft = quoteDraftStore?.loadDraft(user.id)
             if (savedDraft != null) _state.update { it.copy(quoteWizardDraft = savedDraft) }
             loadCrm()
+            loadEnquiries()
         }
+        if (user.can("invoices.read")) loadReconciliation()
+        if (user.role == UserRole.SUBCONTRACTOR) loadSubcontractorSelf()
+        loadAssistant()
+        loadDocuments()
         loadTimesheets()
     }
 
@@ -929,7 +953,15 @@ class PlatformViewModel(
 
     fun loadNotifications() = accountScope.launch {
         val res = PlatformRepository.fetchNotifications()
-        if (res is ApiResult.Success) _state.update { it.copy(notifications = res.data) }
+        val pushRes = OperationsRepository.fetchNotificationsPushStatus()
+        if (res is ApiResult.Success) {
+            _state.update {
+                it.copy(
+                    notifications = res.data,
+                    pushStatus = (pushRes as? ApiResult.Success)?.data ?: it.pushStatus
+                )
+            }
+        }
     }
 
     fun refreshNotificationsOnServer() = accountScope.launch {
@@ -940,6 +972,178 @@ class PlatformViewModel(
     fun markNotificationRead(eventId: String) = accountScope.launch {
         if (PlatformRepository.markNotificationRead(eventId) is ApiResult.Success) {
             loadNotifications()
+        }
+    }
+
+    fun markAllNotificationsRead() = accountScope.launch {
+        if (OperationsRepository.markAllNotificationsRead() is ApiResult.Success) {
+            _state.update { it.copy(feedbackMessage = "All notifications marked read") }
+            loadNotifications()
+        }
+    }
+
+    fun loadSubcontractorSelf() = accountScope.launch {
+        val subRes = PlatformRepository.fetchSubcontractors()
+        val availRes = OperationsRepository.fetchAvailability(mineOnly = true)
+        _state.update {
+            it.copy(
+                subcontractors = (subRes as? ApiResult.Success)?.data ?: it.subcontractors,
+                myAvailability = (availRes as? ApiResult.Success)?.data ?: it.myAvailability
+            )
+        }
+    }
+
+    fun saveOwnAvailability(kind: String, startsOn: String, endsOn: String, note: String) = accountScope.launch {
+        val staffId = _state.value.user?.id ?: return@launch
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = OperationsRepository.addOwnAvailability(staffId, kind, startsOn, endsOn, note)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Availability updated") }
+                loadSubcontractorSelf()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun removeOwnAvailability(entryId: String) = accountScope.launch {
+        when (val res = OperationsRepository.removeOwnAvailability(entryId)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Availability block removed") }
+                loadSubcontractorSelf()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun loadEnquiries() = accountScope.launch {
+        val res = OperationsRepository.fetchEnquiries()
+        if (res is ApiResult.Success) _state.update { it.copy(enquiries = res.data) }
+    }
+
+    fun ingestEnquiry(from: String, subject: String, bodyText: String) = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = OperationsRepository.ingestEnquiry(from, subject, bodyText)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Enquiry imported for review") }
+                loadEnquiries()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun syncGmailEnquiries() = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = OperationsRepository.syncGmail()) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Gmail sync complete: ${res.data} new enquiry(ies)") }
+                loadEnquiries()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun convertEnquiryToQuote(enquiryId: String) = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = OperationsRepository.convertEnquiryToQuote(enquiryId)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Quote draft ${res.data} created") }
+                loadEnquiries()
+                loadCrm()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun setEnquiryStatus(enquiryId: String, status: String) = accountScope.launch {
+        when (val res = OperationsRepository.setEnquiryStatus(enquiryId, status)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Enquiry marked $status") }
+                loadEnquiries()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun loadAssistant() = accountScope.launch {
+        val res = OperationsRepository.fetchAssistantBriefing()
+        if (res is ApiResult.Success) {
+            _state.update { it.copy(assistant = res.data, pushStatus = res.data.pushStatus) }
+        }
+    }
+
+    fun verifyPushDelivery() = accountScope.launch {
+        when (val res = OperationsRepository.verifyPushDelivery()) {
+            is ApiResult.Success -> _state.update {
+                it.copy(
+                    pushStatus = res.data ?: it.pushStatus,
+                    feedbackMessage = res.data?.note ?: "Push status checked"
+                )
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun loadReconciliation() = accountScope.launch {
+        val res = OperationsRepository.fetchReconciliation()
+        if (res is ApiResult.Success) _state.update { it.copy(reconciliation = res.data) }
+    }
+
+    fun recordBankEntry(direction: String, occurredOn: String, amount: String, reference: String, counterparty: String, notes: String) =
+        accountScope.launch {
+            _state.update { it.copy(loadingModule = true) }
+            when (val res = OperationsRepository.recordBankEntry(direction, occurredOn, amount, reference, counterparty, notes)) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(loadingModule = false, feedbackMessage = "Bank entry recorded") }
+                    loadReconciliation()
+                }
+                else -> handleMutationFailure(res)
+            }
+        }
+
+    fun matchBankEntryToInvoice(entryId: String, invoiceId: String) = accountScope.launch {
+        when (val res = OperationsRepository.matchBankEntryToInvoice(entryId, invoiceId)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Invoice payment reconciled") }
+                loadReconciliation()
+                loadAnalytics()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun matchBankEntryToStatement(entryId: String, statementId: String, reference: String) = accountScope.launch {
+        when (val res = OperationsRepository.matchBankEntryToStatement(entryId, statementId, reference)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Payment statement reconciled") }
+                loadReconciliation()
+                loadTimesheets()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun ignoreBankEntry(entryId: String) = accountScope.launch {
+        when (val res = OperationsRepository.ignoreBankEntry(entryId)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Bank entry ignored") }
+                loadReconciliation()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun loadDocuments() = accountScope.launch {
+        val res = OperationsRepository.fetchDocuments()
+        if (res is ApiResult.Success) _state.update { it.copy(documents = res.data) }
+    }
+
+    fun revokePortalLink(tokenId: String) = accountScope.launch {
+        when (val res = OperationsRepository.revokePortalLink(tokenId)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Customer portal link revoked") }
+                loadCrm()
+            }
+            else -> handleMutationFailure(res)
         }
     }
 

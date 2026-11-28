@@ -370,6 +370,22 @@ class JobsViewModel(
         report(gateway.setPriority(jobId, priority), "Priority set to ${priority.label}.")
     }
 
+    fun respondAssignment(jobId: String, decision: String, note: String = "") = guarded {
+        report(
+            gateway.respondAssignment(jobId, decision, note.trim()),
+            if (decision == "accept") "Response recorded; awaiting dispatcher confirmation." else "Assignment declined."
+        )
+        refreshJobDetail(jobId)
+    }
+
+    fun approveAssignment(jobId: String, staffId: String?, assignee: String, decision: String, note: String = "") = guarded {
+        report(
+            gateway.approveAssignment(jobId, staffId, assignee, decision, note.trim()),
+            if (decision == "confirm") "Assignment confirmed for $assignee." else "Assignment rejected for $assignee."
+        )
+        refreshJobDetail(jobId)
+    }
+
     fun recordCrewEvent(
         jobId: String,
         memberName: String,

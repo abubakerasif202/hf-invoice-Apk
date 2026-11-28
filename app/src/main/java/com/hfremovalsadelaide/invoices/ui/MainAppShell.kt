@@ -539,7 +539,15 @@ fun MainAppShell(
                                         openPrintImmediately = false
                                     )
                                 },
+                                onDownloadJobSheetPdf = { jobId ->
+                                    workspaceViewModel.downloadAuthenticatedDocument(
+                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/job-sheet",
+                                        expectedMimeType = "application/pdf",
+                                        openPrintImmediately = false
+                                    )
+                                },
                                 permissions = platformState.user?.permissions.orEmpty(),
+                                currentStaffId = platformState.user?.id,
                                 canDispatch = RoleUiPolicy.canDispatch(platformState.user),
                                 availableStaff = platformState.staff,
                                 availableVehicles = platformState.fleet?.vehicles.orEmpty(),
@@ -632,6 +640,18 @@ fun MainAppShell(
                                 onOpenJob = { jobId ->
                                     currentDestination = AppDestination.JOBS
                                     jobsViewModel.openJob(jobId)
+                                },
+                                assignedJobs = jobsState.snapshot?.jobs.orEmpty(),
+                                onRespondAssignment = { jobId, decision ->
+                                    jobsViewModel.respondAssignment(jobId, decision, "")
+                                },
+                                onDownloadDocument = { url, mimeType ->
+                                    val fullUrl = if (url.startsWith("http")) url else "${TrustedOriginPolicy.PRODUCTION_URL}$url"
+                                    workspaceViewModel.downloadAuthenticatedDocument(
+                                        url = fullUrl,
+                                        expectedMimeType = mimeType,
+                                        openPrintImmediately = false
+                                    )
                                 },
                                 workspaceContent = {
                                     WorkspaceScreen(

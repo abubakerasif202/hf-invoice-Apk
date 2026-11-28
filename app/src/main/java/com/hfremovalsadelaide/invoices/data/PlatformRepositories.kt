@@ -154,7 +154,8 @@ data class CrmSnapshot(
     val quotes: List<QuoteRecord>,
     val followUps: List<FollowUpRecord>,
     val portalSubmissions: List<PortalSubmissionRecord>,
-    val approvedTerms: List<TermsVersionRecord> = emptyList()
+    val approvedTerms: List<TermsVersionRecord> = emptyList(),
+    val portalLinks: List<PortalLinkRecord> = emptyList()
 )
 
 data class TimesheetRecord(
@@ -571,7 +572,21 @@ object PlatformRepository {
                 createdAt = o.getString("created_at")
             )
         }
-        CrmSnapshot(customers, quotes, followUps, submissions, approvedTerms)
+        val lArr = root.optJSONArray("portalLinks") ?: JSONArray()
+        val links = List(lArr.length()) { i ->
+            val o = lArr.getJSONObject(i)
+            PortalLinkRecord(
+                id = o.getString("id"),
+                customerId = o.getString("customer_id"),
+                customerName = o.optString("customer_name", ""),
+                jobId = o.str("job_id"),
+                quoteId = o.str("quote_id"),
+                expiresAt = o.getString("expires_at"),
+                revokedAt = o.str("revoked_at"),
+                lastAccessedAt = o.str("last_accessed_at")
+            )
+        }
+        CrmSnapshot(customers, quotes, followUps, submissions, approvedTerms, links)
     }
 
     suspend fun saveCustomer(id: String?, name: String, kind: String, email: String, phone: String, address: String, notes: String): ApiResult<Pair<String, Int>> =
