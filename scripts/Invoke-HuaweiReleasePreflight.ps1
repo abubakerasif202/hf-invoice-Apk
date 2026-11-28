@@ -75,13 +75,21 @@ try {
 } finally {
     Remove-Item -LiteralPath $tempFolder -Recurse -Force
 }
-$compatibility = Invoke-RestMethod -Uri 'https://hf-invoice-generator.vercel.app/api/release-compatibility' -TimeoutSec 15 -MaximumRedirection 0
-if ($compatibility.androidContract -lt 9 -or $compatibility.revision -cne $BackendRevision) {
-    throw 'Deployed backend revision or Android compatibility contract differs from the approved release.'
+function Assert-BackendCompatibility {
+    $compatibility = Invoke-RestMethod -Uri 'https://hf-invoice-generator.vercel.app/api/release-compatibility' -TimeoutSec 15 -MaximumRedirection 0
+    if ($compatibility.androidContract -lt 9 -or $compatibility.revision -cne $BackendRevision) {
+        throw 'Deployed backend revision or Android compatibility contract differs from the approved release.'
+    }
 }
+Assert-BackendCompatibility
 $checksum = (Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Output "Preflight passed for $serial. Installed=$($before.Version) firstInstallTime=$($before.FirstInstall) replacement=$replacement signer=$certificate APK_SHA256=$checksum"
 if (!$Install -or !$PSCmdlet.ShouldProcess("$serial / $package", "Install in place with versionCode $replacement")) { return }
+Assert-BackendCompatibility
+$current = Read-InstalledState
+if ($current.Version -ne $before.Version -or $current.FirstInstall -ne $before.FirstInstall -or $current.Path -ne $before.Path) {
+    throw 'Installed package state changed after preflight.'
+}
 if ((Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $checksum) {
     throw 'Replacement APK changed after verification.'
 }
