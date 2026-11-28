@@ -411,9 +411,7 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
                             Text("${entry.occurredOn} · ${entry.counterparty.ifBlank { "Bank entry" }} · Ref: ${entry.reference.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
                             if (canWrite && entry.status == "unmatched") {
                                 if (entry.direction == "inbound") {
-                                    val candidate = rec.openInvoices.firstOrNull {
-                                        (it.balance.toDoubleOrNull() ?: 0.0) >= (entry.amount.toDoubleOrNull() ?: 0.0)
-                                    }
+                                    val candidate = suggestInvoiceForBankEntry(entry.reference, entry.amount, rec.openInvoices) { it.number to it.balance }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         candidate?.let { inv ->
                                             Button(
@@ -424,7 +422,7 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
                                         OutlinedButton(onClick = { vm.ignoreBankEntry(entry.id) }) { Text("Ignore") }
                                     }
                                 } else if (canWages) {
-                                    val stmt = rec.unpaidStatements.firstOrNull { it.totalPayable == entry.amount }
+                                    val stmt = rec.unpaidStatements.firstOrNull { amountsEqual(it.totalPayable, entry.amount) }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         stmt?.let { st ->
                                             Button(
@@ -598,4 +596,37 @@ private fun RecordBankEntryDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+
+/**
+ * Suggest an invoice for an inbound bank receipt. Only an invoice named in the bank reference,
+ * or one whose balance exactly equals the receipt, is suggested; otherwise none, so staff are
+ * never steered towards an unrelated invoice. A suggestion is never a confirmed payment.
+ */
+internal fun <T> suggestInvoiceForBankEntry(
+    reference: String,
+    amount: String,
+    invoices: List<T>,
+    numberAndBalance: (T) -> Pair<String, String>
+): T? {
+    val receipt = amount.trim().toBigDecimalOrNull() ?: return null
+    val covers = invoices.filter { inv ->
+        val balance = numberAndBalance(inv).second.trim().toBigDecimalOrNull()
+        balance != null && balance >= receipt
+    }
+    val ref = reference.lowercase()
+    if (ref.isNotBlank()) {
+        covers.firstOrNull { inv ->
+            val number = numberAndBalance(inv).first.trim().lowercase()
+            number.isNotEmpty() && Regex("(^|[^a-z0-9])" + Regex.escape(number) + "($|[^a-z0-9])").containsMatchIn(ref)
+        }?.let { return it }
+    }
+    return covers.firstOrNull { inv -> numberAndBalance(inv).second.trim().toBigDecimalOrNull()?.compareTo(receipt) == 0 }
+}
+
+internal fun amountsEqual(a: String, b: String): Boolean {
+    val x = a.trim().toBigDecimalOrNull() ?: return false
+    val y = b.trim().toBigDecimalOrNull() ?: return false
+    return x.compareTo(y) == 0
 }
