@@ -611,7 +611,7 @@ fun CustomersScreen(
         AlertDialog(
             onDismissRequest = { platformViewModel.clearPreviews() },
             title = { Text("Customer Portal Link") },
-            text = { Text("Share this private, expiring booking portal link explicitly with the customer:\n\n$url") },
+            text = { Text("Share this private, expiring link for customer details and booking requests. Invoices require a separate link for the relevant job or quote.\n\n$url") },
             confirmButton = {
                 Button(onClick = {
                     shareText(context, "HF Removals Booking Portal", url)

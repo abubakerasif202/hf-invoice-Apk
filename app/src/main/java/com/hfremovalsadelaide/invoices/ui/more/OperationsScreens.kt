@@ -1,6 +1,8 @@
 package com.hfremovalsadelaide.invoices.ui.more
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,8 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
+import com.hfremovalsadelaide.invoices.data.EnquiryContact
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
+import com.hfremovalsadelaide.invoices.data.OpenInvoiceShort
 import com.hfremovalsadelaide.invoices.jobs.Job
 import com.hfremovalsadelaide.invoices.ui.PlatformUiState
 import com.hfremovalsadelaide.invoices.ui.PlatformViewModel
@@ -67,7 +77,7 @@ internal fun SubcontractorPortalScreen(
     onDownloadStatementPdf: (statementId: String) -> Unit
 ) {
     val userId = state.user?.id
-    val profile = state.subcontractors.firstOrNull { it.staffId == userId } ?: state.subcontractors.firstOrNull()
+    val profile = state.subcontractors.firstOrNull { userId != null && it.staffId == userId }
     var showAvailabilityDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -147,12 +157,16 @@ internal fun SubcontractorPortalScreen(
                                     Text("Status: ${it.confirmationStatus.replace('_', ' ')}", style = MaterialTheme.typography.labelSmall)
                                 }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { onOpenJob(job.id) }) { Text("Open Job Sheet") }
-                                    if (myAssign != null && myAssign.confirmationStatus in listOf("pending_acceptance", "worker_declined")) {
+                                    if (myAssign?.confirmationStatus == "confirmed") {
+                                        OutlinedButton(onClick = { onOpenJob(job.id) }) { Text("Open Job Sheet") }
+                                    }
+                                    if (myAssign?.confirmationStatus == "pending_acceptance") {
                                         Button(
                                             onClick = { onRespondAssignment(job.id, "accept") },
                                             colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                                         ) { Text("Accept") }
+                                    }
+                                    if (myAssign?.confirmationStatus in setOf("pending_acceptance", "worker_accepted", "confirmed")) {
                                         OutlinedButton(onClick = { onRespondAssignment(job.id, "decline") }) { Text("Decline") }
                                     }
                                 }
@@ -248,7 +262,12 @@ internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
                                 Text(e.subject.ifBlank { "(No subject)" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                 StatusBadge(e.status.replace('_', ' '), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                             }
-                            Text("From: ${e.senderName.ifBlank { e.senderEmail }} (${e.senderEmail})", style = MaterialTheme.typography.bodySmall)
+                            val sender = when {
+                                e.senderName.isBlank() -> e.senderEmail
+                                e.senderEmail.isBlank() || e.senderName.equals(e.senderEmail, true) -> e.senderName
+                                else -> "${e.senderName} (${e.senderEmail})"
+                            }
+                            Text("From: ${sender.ifBlank { "Unknown sender" }}", style = MaterialTheme.typography.bodySmall)
                             if (e.parsedPickup.isNotBlank() || e.parsedDelivery.isNotBlank() || e.parsedDate != null) {
                                 Text(
                                     "Extracted (untrusted): ${e.parsedDate ?: "Date TBC"} · ${e.parsedPickup} → ${e.parsedDelivery}",
@@ -262,9 +281,10 @@ internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
                             if (canWrite && e.status == "pending_review") {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
-                                        onClick = { vm.convertEnquiryToQuote(e.id) },
+                                        onClick = { vm.reviewEnquiryCustomer(e.id) },
+                                        enabled = !state.loadingModule,
                                         colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
-                                    ) { Text("Create Quote Draft") }
+                                    ) { Text("Review Customer") }
                                     OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "archived") }) { Text("Archive") }
                                     OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "spam") }) { Text("Spam") }
                                 }
@@ -276,6 +296,15 @@ internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
         }
     }
 
+    state.enquiryReview?.takeIf { canWrite }?.let { review ->
+        EnquiryCustomerReviewDialog(
+            review = review,
+            busy = state.loadingModule,
+            onDismiss = vm::dismissEnquiryReview,
+            onConfirm = { vm.convertEnquiryToQuote(review.enquiryId, it) }
+        )
+    }
+
     if (showImport) {
         ImportEnquiryDialog(
             onDismiss = { showImport = false },
@@ -284,6 +313,75 @@ internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
                 vm.ingestEnquiry(from, subject, body)
             }
         )
+    }
+}
+
+@Composable
+internal fun EnquiryCustomerReviewDialog(
+    review: EnquiryCustomerReview,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (EnquiryCustomerChoice) -> Unit
+) {
+    var selection by remember(review) { mutableStateOf<EnquiryCustomerChoice?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Confirm the customer") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Contact details from the email are unverified.")
+                CustomerChoiceRow(
+                    label = "Create a new customer",
+                    details = contactDetails(review.suggestedContact, includeName = true),
+                    selected = selection == EnquiryCustomerChoice.New,
+                    enabled = !busy,
+                    onClick = { selection = EnquiryCustomerChoice.New }
+                )
+                if (review.candidates.isNotEmpty()) {
+                    Text("Possible existing customers", fontWeight = FontWeight.SemiBold)
+                    review.candidates.forEach { candidate ->
+                        val choice = EnquiryCustomerChoice.Existing(candidate.id)
+                        CustomerChoiceRow(
+                            label = candidate.contact.name.ifBlank { "Unnamed customer" },
+                            details = contactDetails(candidate.contact),
+                            selected = selection == choice,
+                            enabled = !busy,
+                            onClick = { selection = choice }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = selection != null && !busy, onClick = { selection?.let(onConfirm) }) {
+                Text("Create Quote Draft")
+            }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private fun contactDetails(contact: EnquiryContact, includeName: Boolean = false): String =
+    listOf(if (includeName) contact.name else "", contact.email, contact.phone)
+        .filter { it.isNotBlank() }.joinToString(" · ")
+
+@Composable
+private fun CustomerChoiceRow(label: String, details: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        RadioButton(selected = selected, enabled = enabled, onClick = null)
+        Column {
+            Text(label, fontWeight = FontWeight.SemiBold)
+            if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -336,6 +434,10 @@ internal fun AssistantBriefingScreen(
                         "Unassigned jobs: ${briefing.unassignedUpcomingJobs} · Assignment approvals: ${briefing.pendingAssignmentApprovals} · Enquiries: ${briefing.pendingEnquiries} · Portal reviews: ${briefing.pendingPortalSubmissions}",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Text(
+                        "Follow-ups: ${briefing.dueFollowUps} · Overdue invoices: ${briefing.overdueInvoices} · Pending timesheets: ${briefing.pendingTimesheets} · Expiring compliance: ${briefing.expiringSubcontractors}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
             items(briefing.items, key = { it.id }) { item ->
@@ -346,7 +448,12 @@ internal fun AssistantBriefingScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            StatusBadge(item.severity.uppercase(), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                            val high = item.severity.equals("high", ignoreCase = true)
+                            StatusBadge(
+                                item.severity.uppercase(),
+                                if (high) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                if (high) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                         Text(item.detail, style = MaterialTheme.typography.bodySmall)
                         if (item.targetType == "job") {
@@ -366,6 +473,8 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
     val canWrite = state.user?.can("invoices.manage") == true
     val canWages = state.user?.can("wages.manage") == true
     var showAddEntry by remember { mutableStateOf(false) }
+    var matchEntryId by remember(state.user?.id) { mutableStateOf<String?>(null) }
+    var suggestedInvoiceId by remember(state.user?.id) { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().testTag("reconciliation_screen")) {
         if (canWrite) {
@@ -406,25 +515,35 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("${entry.direction.uppercase()} · $${entry.amount}", fontWeight = FontWeight.Bold)
-                                StatusBadge(entry.status, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                val (container, textColor) = when (entry.status) {
+                                    "matched" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                    "unmatched" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                StatusBadge(entry.status, container, textColor)
                             }
                             Text("${entry.occurredOn} · ${entry.counterparty.ifBlank { "Bank entry" }} · Ref: ${entry.reference.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
                             if (canWrite && entry.status == "unmatched") {
                                 if (entry.direction == "inbound") {
-                                    val candidate = rec.openInvoices.firstOrNull {
-                                        (it.balance.toDoubleOrNull() ?: 0.0) >= (entry.amount.toDoubleOrNull() ?: 0.0)
-                                    }
+                                    val candidate = suggestInvoiceForBankEntry(entry.reference, entry.amount, rec.openInvoices) { it.number to it.balance }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         candidate?.let { inv ->
                                             Button(
-                                                onClick = { vm.matchBankEntryToInvoice(entry.id, inv.id) },
+                                                onClick = {
+                                                    suggestedInvoiceId = inv.id
+                                                    matchEntryId = entry.id
+                                                },
                                                 colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                                             ) { Text("Match ${inv.number}") }
                                         }
+                                        OutlinedButton(onClick = {
+                                            suggestedInvoiceId = null
+                                            matchEntryId = entry.id
+                                        }) { Text("Select Invoice") }
                                         OutlinedButton(onClick = { vm.ignoreBankEntry(entry.id) }) { Text("Ignore") }
                                     }
                                 } else if (canWages) {
-                                    val stmt = rec.unpaidStatements.firstOrNull { it.totalPayable == entry.amount }
+                                    val stmt = rec.unpaidStatements.singleOrNull { amountsEqual(it.totalPayable, entry.amount) }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         stmt?.let { st ->
                                             Button(
@@ -443,6 +562,20 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
         }
     }
 
+    val matchEntry = rec?.entries?.firstOrNull { it.id == matchEntryId && it.status == "unmatched" }
+    if (canWrite && rec != null && matchEntry != null) {
+        InvoiceMatchDialog(
+            entry = matchEntry,
+            eligibleInvoices = rec.openInvoices.filter { coversReceipt(it.balance, matchEntry.amount) },
+            suggestedInvoiceId = suggestedInvoiceId,
+            onDismiss = { matchEntryId = null },
+            onConfirm = {
+                matchEntryId = null
+                vm.matchBankEntryToInvoice(matchEntry.id, it.id)
+            }
+        )
+    }
+
     if (showAddEntry) {
         RecordBankEntryDialog(
             onDismiss = { showAddEntry = false },
@@ -452,6 +585,47 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
             }
         )
     }
+}
+
+@Composable
+internal fun InvoiceMatchDialog(
+    entry: BankReconciliationEntryRecord,
+    eligibleInvoices: List<OpenInvoiceShort>,
+    suggestedInvoiceId: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (OpenInvoiceShort) -> Unit
+) {
+    var selection by remember(entry.id, suggestedInvoiceId) { mutableStateOf(suggestedInvoiceId) }
+    val selected = eligibleInvoices.firstOrNull { it.id == selection }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Review invoice payment") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Receipt: $${entry.amount} · Ref: ${entry.reference.ifBlank { "Not provided" }}")
+                if (entry.counterparty.isNotBlank()) Text("Payer: ${entry.counterparty}")
+                if (eligibleInvoices.isEmpty()) Text("No open invoice can take this receipt.")
+                eligibleInvoices.forEach { invoice ->
+                    CustomerChoiceRow(
+                        label = "${invoice.number} · ${invoice.customerName}",
+                        details = "Outstanding: $${invoice.balance}",
+                        selected = invoice.id == selection,
+                        enabled = true,
+                        onClick = { selection = invoice.id }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = selected != null, onClick = { selected?.let(onConfirm) }) {
+                Text("Confirm Match")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
@@ -598,4 +772,45 @@ private fun RecordBankEntryDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+
+/**
+ * Suggest an invoice for an inbound bank receipt. Only an invoice named in the bank reference,
+ * or one whose balance exactly equals the receipt, is suggested; otherwise none, so staff are
+ * never steered towards an unrelated invoice. A suggestion is never a confirmed payment.
+ */
+internal fun <T> suggestInvoiceForBankEntry(
+    reference: String,
+    amount: String,
+    invoices: List<T>,
+    numberAndBalance: (T) -> Pair<String, String>
+): T? {
+    val receipt = amount.trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return null
+    val referenced = invoices.filter { invoice ->
+        val number = numberAndBalance(invoice).first.trim()
+        number.isNotEmpty() &&
+            Regex("(^|[^a-z0-9_-])${Regex.escape(number)}($|[^a-z0-9_-])", RegexOption.IGNORE_CASE)
+                .containsMatchIn(reference)
+    }
+    if (referenced.isNotEmpty()) {
+        val invoice = referenced.singleOrNull() ?: return null
+        return invoice.takeIf { coversReceipt(numberAndBalance(it).second, amount) }
+    }
+    // An invoice-like reference with no verified match requires staff selection.
+    if (Regex("(?i)\\bINV[-_][a-z0-9_-]+").containsMatchIn(reference)) return null
+    return invoices.singleOrNull { invoice ->
+        numberAndBalance(invoice).second.trim().toBigDecimalOrNull()?.compareTo(receipt) == 0
+    }
+}
+
+private fun coversReceipt(balance: String, receipt: String): Boolean {
+    val amount = receipt.trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return false
+    return balance.trim().toBigDecimalOrNull()?.let { it >= amount } == true
+}
+
+internal fun amountsEqual(a: String, b: String): Boolean {
+    val x = a.trim().toBigDecimalOrNull() ?: return false
+    val y = b.trim().toBigDecimalOrNull() ?: return false
+    return x.compareTo(y) == 0
 }

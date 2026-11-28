@@ -124,6 +124,7 @@ fun InvoiceListScreen(
     onNavigateBackToWorkspace: () -> Unit,
     onSelectInvoice: (InvoiceSummary?) -> Unit = {},
     onRecordPayment: (invoiceId: String, amount: String, date: String, reference: String, notes: String) -> Unit = { _, _, _, _, _ -> },
+    onClearPaymentError: () -> Unit = {},
     onMarkPaid: (invoiceId: String, date: String, reference: String) -> Unit = { _, _, _ -> },
     onVoidInvoice: (invoiceId: String) -> Unit = {},
     onDuplicateInvoice: (invoiceId: String) -> Unit = {},
@@ -286,6 +287,8 @@ fun InvoiceListScreen(
         InvoiceDetailSheet(
             invoice = inv,
             busy = uiState.actionBusy,
+            paymentError = uiState.paymentError,
+            onClearPaymentError = onClearPaymentError,
             canWrite = canWriteInvoices,
             onDownloadPdf = { onDownloadPdfClick(inv) },
             onPrintPdf = { onPrintPdfClick(inv) },
@@ -303,6 +306,8 @@ fun InvoiceListScreen(
 private fun InvoiceDetailSheet(
     invoice: InvoiceSummary,
     busy: Boolean,
+    paymentError: String?,
+    onClearPaymentError: () -> Unit,
     canWrite: Boolean,
     onDownloadPdf: () -> Unit,
     onPrintPdf: () -> Unit,
@@ -374,7 +379,7 @@ private fun InvoiceDetailSheet(
                     }
                     if (invoice.status != InvoiceStatus.PAID && invoice.status != InvoiceStatus.VOID) {
                         Button(
-                            onClick = { showPaymentDialog = true },
+                            onClick = { onClearPaymentError(); showPaymentDialog = true },
                             enabled = !busy,
                             colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                         ) {
@@ -401,22 +406,23 @@ private fun InvoiceDetailSheet(
         var reference by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showPaymentDialog = false },
+            onDismissRequest = { if (!busy) showPaymentDialog = false },
             title = { Text("Record Payment (${invoice.number})") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(amount, { amount = it }, label = { Text("Amount AUD") }, singleLine = true)
-                    OutlinedTextField(date, { date = it }, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
-                    OutlinedTextField(reference, { reference = it }, label = { Text("Reference / EFT") }, singleLine = true)
-                    OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+                    OutlinedTextField(amount, { amount = it }, enabled = !busy, label = { Text("Amount AUD") }, singleLine = true)
+                    OutlinedTextField(date, { date = it }, enabled = !busy, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
+                    OutlinedTextField(reference, { reference = it }, enabled = !busy, label = { Text("Reference / EFT") }, singleLine = true)
+                    OutlinedTextField(notes, { notes = it }, enabled = !busy, label = { Text("Notes") })
+                    paymentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                Button(onClick = { showPaymentDialog = false; onRecordPayment(amount, date, reference, notes) }, enabled = amount.isNotBlank()) {
+                Button(onClick = { onRecordPayment(amount, date, reference, notes) }, enabled = !busy && amount.isNotBlank()) {
                     Text("Save Payment")
                 }
             },
-            dismissButton = { TextButton(onClick = { showPaymentDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showPaymentDialog = false }, enabled = !busy) { Text("Cancel") } }
         )
     }
 

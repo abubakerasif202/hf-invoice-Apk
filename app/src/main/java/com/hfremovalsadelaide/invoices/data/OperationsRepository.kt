@@ -4,6 +4,7 @@ import com.hfremovalsadelaide.invoices.network.ApiClient
 import com.hfremovalsadelaide.invoices.network.ApiResult
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 
 data class AvailabilityEntryRecord(
     val id: String,
@@ -37,6 +38,21 @@ data class EnquiriesSnapshot(
     val gmailConfigured: Boolean,
     val readOnly: Boolean
 )
+
+data class EnquiryContact(val name: String, val email: String, val phone: String)
+
+data class EnquiryCustomerCandidate(val id: String, val contact: EnquiryContact)
+
+data class EnquiryCustomerReview(
+    val enquiryId: String,
+    val suggestedContact: EnquiryContact,
+    val candidates: List<EnquiryCustomerCandidate>
+)
+
+sealed interface EnquiryCustomerChoice {
+    data object New : EnquiryCustomerChoice
+    data class Existing(val customerId: String) : EnquiryCustomerChoice
+}
 
 data class PushDeliveryStatusRecord(
     val fcmConfigured: Boolean,
@@ -236,10 +252,43 @@ object OperationsRepository {
         JSONObject().put("action", "sync_gmail").put("maxResults", 10)
     ) { JSONObject(it).optInt("created", 0) }
 
-    suspend fun convertEnquiryToQuote(enquiryId: String): ApiResult<String> = ApiClient.post(
-        "/api/enquiries",
-        JSONObject().put("action", "convert_to_quote").put("enquiryId", enquiryId)
-    ) { JSONObject(it).optString("reference", "Created") }
+    suspend fun fetchEnquiryReview(enquiryId: String): ApiResult<EnquiryCustomerReview> {
+        val encodedId = URLEncoder.encode(enquiryId, Charsets.UTF_8.name())
+        return ApiClient.get("/api/enquiries?review=$encodedId") { parseEnquiryReview(enquiryId, it) }
+    }
+
+    internal fun parseEnquiryReview(enquiryId: String, text: String): EnquiryCustomerReview {
+        val root = JSONObject(text)
+        val candidates = root.getJSONArray("candidates")
+        fun contact(value: JSONObject) = EnquiryContact(
+            value.str("name").orEmpty(), value.str("email").orEmpty(), value.str("phone").orEmpty()
+        )
+        return EnquiryCustomerReview(
+            enquiryId,
+            contact(root.getJSONObject("suggestedCustomer")),
+            List(candidates.length()) {
+                val candidate = candidates.getJSONObject(it)
+                EnquiryCustomerCandidate(candidate.getString("id"), contact(candidate))
+            }
+        )
+    }
+
+    internal fun enquiryConversionPayload(enquiryId: String, choice: EnquiryCustomerChoice): JSONObject {
+        val selection = when (choice) {
+            EnquiryCustomerChoice.New -> JSONObject().put("mode", "new")
+            is EnquiryCustomerChoice.Existing -> JSONObject()
+                .put("mode", "existing")
+                .put("customerId", choice.customerId)
+        }
+        return JSONObject().put("action", "convert_to_quote")
+            .put("enquiryId", enquiryId)
+            .put("customerChoice", selection)
+    }
+
+    suspend fun convertEnquiryToQuote(enquiryId: String, choice: EnquiryCustomerChoice): ApiResult<String> =
+        ApiClient.post("/api/enquiries", enquiryConversionPayload(enquiryId, choice)) {
+            JSONObject(it).optString("reference", "Created")
+        }
 
     suspend fun setEnquiryStatus(enquiryId: String, status: String): ApiResult<Boolean> = ApiClient.post(
         "/api/enquiries",

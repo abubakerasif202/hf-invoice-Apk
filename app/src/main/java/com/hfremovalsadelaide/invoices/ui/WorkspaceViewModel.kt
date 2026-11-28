@@ -9,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import com.hfremovalsadelaide.invoices.R
 import com.hfremovalsadelaide.invoices.network.NetworkMonitor
 import com.hfremovalsadelaide.invoices.pdf.AuthenticatedDocumentDownloader
-import com.hfremovalsadelaide.invoices.pdf.DownloadNotificationHelper
 import com.hfremovalsadelaide.invoices.pdf.DocumentDownloader
 import com.hfremovalsadelaide.invoices.pdf.DownloadOutcome
 import com.hfremovalsadelaide.invoices.pdf.DownloadProgress
@@ -71,7 +70,6 @@ sealed interface WorkspaceEvent {
     data class ShowMessage(@StringRes val messageResId: Int) : WorkspaceEvent
     data class PrintDocument(val document: DownloadedDocument) : WorkspaceEvent
     data class OpenExternalUri(val uri: Uri) : WorkspaceEvent
-    data object RequestNotificationPermissionIfNeeded : WorkspaceEvent
     /** The server session ended; the UI shows "Session Expired — Sign In Again" and the login page. */
     data object SessionExpired : WorkspaceEvent
 }
@@ -96,7 +94,6 @@ class WorkspaceViewModel @JvmOverloads constructor(
     val events: SharedFlow<WorkspaceEvent> = _events.asSharedFlow()
 
     private var hasCompletedInitialLoad = false
-    private var notificationPermissionPrompted = false
 
     init {
         networkMonitor.start()
@@ -258,11 +255,6 @@ class WorkspaceViewModel @JvmOverloads constructor(
             return
         }
 
-        if (!notificationPermissionPrompted) {
-            notificationPermissionPrompted = true
-            _events.tryEmit(WorkspaceEvent.RequestNotificationPermissionIfNeeded)
-        }
-
         val statusText = if (openPrintImmediately) {
             R.string.download_preparing_print
         } else {
@@ -292,10 +284,6 @@ class WorkspaceViewModel @JvmOverloads constructor(
             when (outcome) {
                 is DownloadOutcome.Success -> {
                     val refreshedList = downloader.listCachedDocuments()
-                    DownloadNotificationHelper.showDownloadComplete(
-                        getApplication(),
-                        outcome.document
-                    )
                     _uiState.update {
                         it.copy(
                             isDownloading = false,
@@ -332,12 +320,22 @@ class WorkspaceViewModel @JvmOverloads constructor(
         _events.tryEmit(WorkspaceEvent.ShowMessage(R.string.download_cancelled))
     }
 
-    fun resetAccountState() {
+    fun resetAccountState(departingAccount: String?) {
         downloadJob?.cancel()
         downloadJob = null
         dismissJsDialog(confirmed = false)
-        AuthenticatedDocumentDownloader.clearCachedDocuments(getApplication())
+        AuthenticatedDocumentDownloader.clearCachedDocuments(getApplication(), departingAccount)
         _uiState.value = WorkspaceUiState(isOnline = _uiState.value.isOnline)
+    }
+
+    fun purgeRevokedJobDocuments(accountId: String, authorizedJobIds: Set<String>) {
+        AuthenticatedDocumentDownloader.purgeRevokedJobDocuments(getApplication(), accountId, authorizedJobIds)
+        _uiState.update {
+            it.copy(
+                savedDocuments = downloader.listCachedDocuments(),
+                activeDocument = it.activeDocument?.takeIf { doc -> doc.localFile.isFile }
+            )
+        }
     }
 
     fun dismissActiveDocument() {

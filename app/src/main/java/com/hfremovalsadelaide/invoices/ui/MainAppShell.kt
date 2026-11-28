@@ -1,5 +1,6 @@
 package com.hfremovalsadelaide.invoices.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,6 +48,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,11 +80,14 @@ import com.hfremovalsadelaide.invoices.network.NetworkMonitor
 import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import com.hfremovalsadelaide.invoices.data.QuoteDraftStore
+import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
+import com.hfremovalsadelaide.invoices.pdf.PdfActions
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
 import com.hfremovalsadelaide.invoices.settings.AppSettings
 import com.hfremovalsadelaide.invoices.ui.auth.BrandedSignInScreen
 import com.hfremovalsadelaide.invoices.ui.auth.SignInModalSheet
 import com.hfremovalsadelaide.invoices.ui.components.DownloadProgressBanner
+import com.hfremovalsadelaide.invoices.ui.components.WorkspaceDocumentSheets
 import com.hfremovalsadelaide.invoices.ui.components.SettingsSheet
 import com.hfremovalsadelaide.invoices.ui.customers.CrmLaunchIntent
 import com.hfremovalsadelaide.invoices.ui.customers.CustomersScreen
@@ -91,6 +97,7 @@ import com.hfremovalsadelaide.invoices.ui.invoices.InvoiceListScreen
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesEvent
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesLoadState
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesViewModel
+import com.hfremovalsadelaide.invoices.ui.invoices.PendingPaymentRequests
 import com.hfremovalsadelaide.invoices.ui.jobs.JobsTab
 import com.hfremovalsadelaide.invoices.ui.jobs.clearCameraCaptures
 import com.hfremovalsadelaide.invoices.ui.more.MoreRouterScreen
@@ -98,6 +105,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import kotlinx.coroutines.launch
 
 enum class AppDestination(
     val labelResId: Int,
@@ -143,16 +151,29 @@ private fun NavLabel(text: String) {
 @Composable
 fun MainAppShell(
     workspaceViewModel: WorkspaceViewModel = viewModel(),
-    invoicesViewModel: InvoicesViewModel = viewModel(),
+    invoicesViewModel: InvoicesViewModel? = null,
     initialJobId: String? = null,
     onJobIntentConsumed: () -> Unit = {}
 ) {
     val resources = LocalResources.current
-    val appContext = LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val appContext = context.applicationContext
     val appSettings = remember { AppSettings.get(appContext) }
     val networkMonitor = remember { NetworkMonitor(appContext) }
     val encryptedStore = remember { EncryptedStore(appContext) }
     val syncQueue = remember { OfflineSyncQueue.forApplication(appContext) }
+
+    val invoiceVm: InvoicesViewModel = invoicesViewModel ?: viewModel(
+        factory = viewModelFactory {
+            initializer {
+                InvoicesViewModel(
+                    pendingPayments = PendingPaymentRequests(encryptedStore) {
+                        AuthRepository.readCachedUser(encryptedStore)?.id
+                    }
+                )
+            }
+        }
+    )
 
     val jobsViewModel: JobsViewModel = viewModel(
         factory = viewModelFactory {
@@ -160,6 +181,17 @@ fun MainAppShell(
                 JobsViewModel(
                     gateway = JobsApi,
                     onSnapshot = { JobsBackground.onSnapshot(appContext, it) },
+                    onAuthorizedSnapshot = { snapshot ->
+                        val account = AuthRepository.readCachedUser(encryptedStore)
+                        if (account != null && account.role.isWorkerOnly) {
+                            val authorizedJobIds = snapshot.jobs.filter { job ->
+                                job.assignmentDetails.orEmpty().any {
+                                    it.staffId == account.id && it.confirmationStatus == "confirmed"
+                                }
+                            }.map { it.id }.toSet()
+                            workspaceViewModel.purgeRevokedJobDocuments(account.id, authorizedJobIds)
+                        }
+                    },
                     onPreferences = { JobsBackground.saveEnabled(appContext, it) },
                     syncQueue = syncQueue,
                     cacheRead = {
@@ -180,10 +212,10 @@ fun MainAppShell(
     )
 
     val authRepository = remember {
-        AuthRepository(encryptedStore, syncQueue) {
+        AuthRepository(encryptedStore, syncQueue) { departingAccount ->
             jobsViewModel.resetAccountState()
-            invoicesViewModel.resetAccountState()
-            workspaceViewModel.resetAccountState()
+            invoiceVm.resetAccountState()
+            workspaceViewModel.resetAccountState(departingAccount)
             clearCameraCaptures(appContext)
             OfflineSyncQueue.cancelSync(appContext)
             JobsBackground.clearAccountState(appContext)
@@ -206,7 +238,7 @@ fun MainAppShell(
     val platformState by platformViewModel.state.collectAsStateWithLifecycle()
     val jobsState by jobsViewModel.state.collectAsStateWithLifecycle()
     val workspaceState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
-    val invoicesState by invoicesViewModel.uiState.collectAsStateWithLifecycle()
+    val invoicesState by invoiceVm.uiState.collectAsStateWithLifecycle()
     val privacyModeEnabled by appSettings.privacyMode.collectAsStateWithLifecycle()
     val themeMode by appSettings.themeMode.collectAsStateWithLifecycle()
     val isConnected by networkMonitor.isConnected.collectAsStateWithLifecycle()
@@ -228,6 +260,44 @@ fun MainAppShell(
     var bypassToWebAuth by rememberSaveable { mutableStateOf(false) }
     var webReloadSignal by remember { mutableIntStateOf(0) }
     val shellSnackbarHostState = remember { SnackbarHostState() }
+
+    val scope = rememberCoroutineScope()
+    fun showDocumentMessage(messageId: Int) {
+        scope.launch {
+            shellSnackbarHostState.showSnackbar(resources.getString(messageId), duration = SnackbarDuration.Short)
+        }
+    }
+    fun printDocument(document: DownloadedDocument) {
+        val activity = context as? Activity
+        if (activity == null || !PdfActions.printPdf(activity, document)) {
+            showDocumentMessage(R.string.download_failed_generic)
+        }
+    }
+    LaunchedEffect(workspaceViewModel) {
+        workspaceViewModel.events.collect { event ->
+            when (event) {
+                is WorkspaceEvent.ShowMessage -> showDocumentMessage(event.messageResId)
+                is WorkspaceEvent.PrintDocument -> printDocument(event.document)
+                is WorkspaceEvent.OpenExternalUri -> {
+                    showDocumentMessage(
+                        if (PdfActions.openExternalUri(context, event.uri)) R.string.external_link_opened
+                        else R.string.error_no_browser
+                    )
+                }
+                WorkspaceEvent.SessionExpired -> {
+                    platformViewModel.refreshSession()
+                    scope.launch {
+                        if (shellSnackbarHostState.showSnackbar(
+                                message = resources.getString(R.string.download_failed_auth),
+                                actionLabel = resources.getString(R.string.session_expired_action),
+                                duration = SnackbarDuration.Long
+                            ) == SnackbarResult.ActionPerformed
+                        ) platformViewModel.openSignInSheet()
+                    }
+                }
+            }
+        }
+    }
 
     val visibleTabs = remember(platformState.user) { RoleUiPolicy.visibleDestinations(platformState.user) }
     LaunchedEffect(visibleTabs) {
@@ -253,7 +323,7 @@ fun MainAppShell(
                 if (user.can("fleet.read")) platformViewModel.loadFleet()
             }
             AppDestination.INVOICES -> {
-                if (user.can("invoices.read")) invoicesViewModel.loadInvoices(isPullRefresh = false)
+                if (user.can("invoices.read")) invoiceVm.loadInvoices(isPullRefresh = false)
             }
             AppDestination.CUSTOMERS -> {
                 if (user.can("crm.read")) platformViewModel.loadCrm()
@@ -292,13 +362,13 @@ fun MainAppShell(
 
     LaunchedEffect(invoicesState.actionMessage) {
         invoicesState.actionMessage?.let {
-            invoicesViewModel.consumeActionMessage()
+            invoiceVm.consumeActionMessage()
             shellSnackbarHostState.showSnackbar(message = it, duration = SnackbarDuration.Short)
         }
     }
 
     LaunchedEffect(Unit) {
-        invoicesViewModel.events.collect { event ->
+        invoiceVm.events.collect { event ->
             when (event) {
                 is InvoicesEvent.InvoiceSaved -> {
                     webReloadSignal++
@@ -324,13 +394,13 @@ fun MainAppShell(
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()
-                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoicesViewModel.loadInvoices()
+                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoiceVm.loadInvoices()
                 }
             },
             onLoginAdmin = { pwd ->
                 platformViewModel.loginAdmin(pwd) {
                     jobsViewModel.load()
-                    invoicesViewModel.loadInvoices()
+                    invoiceVm.loadInvoices()
                 }
             },
             onAcceptInvite = { tok, pwd ->
@@ -436,25 +506,25 @@ fun MainAppShell(
                         CreateInvoiceScreen(
                             formState = invoicesState.form,
                             availableCustomers = invoicesState.availableCustomers,
-                            onSelectCustomer = invoicesViewModel::onSelectExistingCustomer,
-                            onCustomerNameChanged = invoicesViewModel::onCustomerNameChanged,
-                            onCustomerAddressChanged = invoicesViewModel::onCustomerAddressChanged,
-                            onServicesPerformedChanged = invoicesViewModel::onServicesPerformedChanged,
-                            onTotalAmountChanged = invoicesViewModel::onTotalAmountChanged,
-                            onIssueDateChanged = invoicesViewModel::onIssueDateChanged,
-                            onDueDateChanged = invoicesViewModel::onDueDateChanged,
-                            onIssueImmediatelyChanged = invoicesViewModel::onIssueImmediatelyChanged,
-                            onResetForm = invoicesViewModel::resetForm,
-                            onSubmit = invoicesViewModel::submitNewInvoice,
+                            onSelectCustomer = invoiceVm::onSelectExistingCustomer,
+                            onCustomerNameChanged = invoiceVm::onCustomerNameChanged,
+                            onCustomerAddressChanged = invoiceVm::onCustomerAddressChanged,
+                            onServicesPerformedChanged = invoiceVm::onServicesPerformedChanged,
+                            onTotalAmountChanged = invoiceVm::onTotalAmountChanged,
+                            onIssueDateChanged = invoiceVm::onIssueDateChanged,
+                            onDueDateChanged = invoiceVm::onDueDateChanged,
+                            onIssueImmediatelyChanged = invoiceVm::onIssueImmediatelyChanged,
+                            onResetForm = invoiceVm::resetForm,
+                            onSubmit = invoiceVm::submitNewInvoice,
                             onNavigateBack = { showCreateInvoice = false },
                             onGoToSignIn = { platformViewModel.openSignInSheet() },
                             availableRateCards = invoicesState.rateCards,
-                            onSegmentChanged = invoicesViewModel::onSegmentChanged,
-                            onRateCardSelected = invoicesViewModel::onRateCardSelected,
-                            onPickupChanged = invoicesViewModel::onPickupChanged,
-                            onDeliveryChanged = invoicesViewModel::onDeliveryChanged,
-                            onAddExtraItem = invoicesViewModel::addExtraItem,
-                            onRemoveExtraItem = invoicesViewModel::removeExtraItem,
+                            onSegmentChanged = invoiceVm::onSegmentChanged,
+                            onRateCardSelected = invoiceVm::onRateCardSelected,
+                            onPickupChanged = invoiceVm::onPickupChanged,
+                            onDeliveryChanged = invoiceVm::onDeliveryChanged,
+                            onAddExtraItem = invoiceVm::addExtraItem,
+                            onRemoveExtraItem = invoiceVm::removeExtraItem,
                             modifier = Modifier.fillMaxSize().zIndex(4f)
                         )
                     } else {
@@ -492,7 +562,7 @@ fun MainAppShell(
                                 },
                                 onNavigateNewInvoice = {
                                     if (invoicesState.loadState !is InvoicesLoadState.Loaded) {
-                                        invoicesViewModel.loadInvoices(isPullRefresh = false)
+                                        invoiceVm.loadInvoices(isPullRefresh = false)
                                     }
                                     showCreateInvoice = true
                                 },
@@ -557,9 +627,9 @@ fun MainAppShell(
                             AppDestination.INVOICES -> InvoiceListScreen(
                                 uiState = invoicesState,
                                 savedDocumentsCount = workspaceState.savedDocuments.size,
-                                onRefresh = { isPull -> invoicesViewModel.loadInvoices(isPullRefresh = isPull) },
-                                onSearchQueryChanged = invoicesViewModel::onSearchQueryChanged,
-                                onStatusFilterSelected = invoicesViewModel::onStatusFilterSelected,
+                                onRefresh = { isPull -> invoiceVm.loadInvoices(isPullRefresh = isPull) },
+                                onSearchQueryChanged = invoiceVm::onSearchQueryChanged,
+                                onStatusFilterSelected = invoiceVm::onStatusFilterSelected,
                                 onCreateInvoiceClick = { showCreateInvoice = true },
                                 onGoToSignInClick = { platformViewModel.openSignInSheet() },
                                 onDownloadPdfClick = { invoice ->
@@ -578,11 +648,12 @@ fun MainAppShell(
                                 },
                                 onSavedDocumentsClick = { workspaceViewModel.openSavedDocumentsSheet() },
                                 onNavigateBackToWorkspace = { currentDestination = AppDestination.DASHBOARD },
-                                onSelectInvoice = invoicesViewModel::selectInvoice,
-                                onRecordPayment = invoicesViewModel::recordPayment,
-                                onMarkPaid = invoicesViewModel::markPaid,
-                                onVoidInvoice = invoicesViewModel::voidInvoice,
-                                onDuplicateInvoice = invoicesViewModel::duplicateInvoice,
+                                onSelectInvoice = invoiceVm::selectInvoice,
+                                onRecordPayment = invoiceVm::recordPayment,
+                                onClearPaymentError = invoiceVm::clearPaymentError,
+                                onMarkPaid = invoiceVm::markPaid,
+                                onVoidInvoice = invoiceVm::voidInvoice,
+                                onDuplicateInvoice = invoiceVm::duplicateInvoice,
                                 canWriteInvoices = RoleUiPolicy.canWriteInvoices(platformState.user),
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -679,6 +750,15 @@ fun MainAppShell(
 
     }
 
+    WorkspaceDocumentSheets(
+        state = workspaceState,
+        onDismissActive = workspaceViewModel::dismissActiveDocument,
+        onDismissSaved = workspaceViewModel::dismissSavedDocumentsSheet,
+        onOpen = { if (!PdfActions.openDocument(context, it)) showDocumentMessage(R.string.error_no_pdf_viewer) },
+        onShare = { if (!PdfActions.shareDocument(context, it)) showDocumentMessage(R.string.download_failed_generic) },
+        onPrint = ::printDocument
+    )
+
     if (showSettingsSheet) {
         SettingsSheet(
             privacyModeEnabled = privacyModeEnabled,
@@ -704,13 +784,13 @@ fun MainAppShell(
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()
-                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoicesViewModel.loadInvoices()
+                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoiceVm.loadInvoices()
                 }
             },
             onLoginAdmin = { pwd ->
                 platformViewModel.loginAdmin(pwd) {
                     jobsViewModel.load()
-                    invoicesViewModel.loadInvoices()
+                    invoiceVm.loadInvoices()
                 }
             },
             onAcceptInvite = { tok, pwd -> platformViewModel.acceptInvite(tok, pwd) { jobsViewModel.load() } },

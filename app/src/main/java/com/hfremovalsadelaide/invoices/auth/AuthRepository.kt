@@ -1,9 +1,12 @@
 package com.hfremovalsadelaide.invoices.auth
 
+import com.hfremovalsadelaide.invoices.data.QuoteDraftStore
 import com.hfremovalsadelaide.invoices.network.ApiClient
 import com.hfremovalsadelaide.invoices.network.ApiResult
 import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -65,14 +68,16 @@ data class SessionUser(
 class AuthRepository(
     private val store: EncryptedStore,
     private val queue: OfflineSyncQueue,
-    private val onAccountChanged: () -> Unit = {}
+    private val onAccountChanged: (departingAccount: String?) -> Unit = {}
 ) {
     fun cachedUser(): SessionUser? = readCachedUser(store)
 
     private fun rememberUser(user: SessionUser) {
         val previous = cachedUser()
         if (previous == null || previous.id != user.id || previous.role != user.role || previous.permissions != user.permissions) {
-            onAccountChanged()
+            store.delete(KEY_USER)
+            queue.bindAccount(null)
+            onAccountChanged(previous?.id)
             previous?.let { store.delete(snapshotKey(it.id)) }
         }
         store.writeText(KEY_USER, user.toJson().toString())
@@ -137,17 +142,24 @@ class AuthRepository(
         ) { true }
 
     suspend fun logout(): Boolean {
-        val revoked = ApiClient.post("/api/auth/logout", JSONObject()) { true } is ApiResult.Success
-        ApiClient.clearSessionCookies()
-        clearLocalSession()
-        return revoked
+        clearLocalSession(explicitLogout = true)
+        return try {
+            ApiClient.post("/api/auth/logout", JSONObject()) { true } is ApiResult.Success
+        } finally {
+            withContext(NonCancellable) { ApiClient.clearSessionCookies() }
+        }
     }
 
-    private fun clearLocalSession() {
-        onAccountChanged()
-        queue.clear()
+    internal fun clearLocalSession(explicitLogout: Boolean = false) {
+        val departingAccount = cachedUser()?.id
+        store.delete(KEY_USER)
+        if (explicitLogout && departingAccount != null) queue.clearAccount(departingAccount)
         queue.bindAccount(null)
-        store.clearAll()
+        onAccountChanged(departingAccount)
+        departingAccount?.let {
+            store.delete(snapshotKey(it))
+            if (explicitLogout) QuoteDraftStore(store).clearDraft(it)
+        }
     }
 
     companion object {

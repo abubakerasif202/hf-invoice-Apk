@@ -28,6 +28,24 @@ class InvoiceApiRepository {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 25_000
 
+        internal fun buildRecordPaymentPayload(
+            invoiceId: String,
+            amount: String,
+            date: String,
+            reference: String,
+            notes: String,
+            requestId: String
+        ): JSONObject = JSONObject()
+            .put("action", "payment")
+            .put("id", invoiceId)
+            // The server reads the retry ID from the top level, matching the web client.
+            .put("requestId", requestId)
+            .put(
+                "data",
+                JSONObject().put("amount", amount).put("date", date).put("reference", reference)
+                    .put("notes", notes)
+            )
+
         /**
          * Parses the JSON response returned by GET /api/manage into structured domain models.
          */
@@ -312,19 +330,10 @@ class InvoiceApiRepository {
         amount: String,
         date: String,
         reference: String,
-        notes: String
+        notes: String,
+        requestId: String
     ): InvoiceRepositoryResult<String> = postManagePayload(
-        JSONObject()
-            .put("action", "payment")
-            .put("id", invoiceId)
-            .put(
-                "data",
-                JSONObject()
-                    .put("amount", amount)
-                    .put("date", date)
-                    .put("reference", reference)
-                    .put("notes", notes)
-            )
+        buildRecordPaymentPayload(invoiceId, amount, date, reference, notes, requestId)
     )
 
     suspend fun markPaid(invoiceId: String, date: String, reference: String): InvoiceRepositoryResult<String> =

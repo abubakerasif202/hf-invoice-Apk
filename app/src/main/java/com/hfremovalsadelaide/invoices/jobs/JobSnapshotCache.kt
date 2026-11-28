@@ -52,6 +52,7 @@ object JobSnapshotCodec {
                     .put("overtimeMinutes", j.overtimeMinutes)
                     .put("waitActive", j.waitActive)
                     .put("updatedAt", j.updatedAt ?: JSONObject.NULL)
+                    .put("assignmentEpoch", j.assignmentEpoch ?: JSONObject.NULL)
             )
         }
         val conflictsArr = JSONArray()
@@ -118,7 +119,8 @@ object JobSnapshotCodec {
                     waitingMinutes = o.optInt("waitingMinutes", 0),
                     overtimeMinutes = o.optInt("overtimeMinutes", 0),
                     waitActive = o.optBoolean("waitActive", false),
-                    updatedAt = o.str("updatedAt")
+                    updatedAt = o.str("updatedAt"),
+                    assignmentEpoch = o.str("assignmentEpoch")
                 )
             }
             val cArr = root.optJSONArray("conflicts") ?: JSONArray()

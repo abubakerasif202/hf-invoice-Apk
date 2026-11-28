@@ -46,19 +46,6 @@ object TrustedOriginPolicy {
         return authority.contains('@')
     }
 
-    private val COMPLETION_PDF_PATH = Regex("^/api/jobs/[0-9a-fA-F-]{36}/completion-pdf$")
-    private val INVENTORY_PDF_PATH = Regex("^/api/jobs/[0-9a-fA-F-]{36}/inventory$")
-    private val STATEMENT_PDF_PATH = Regex("^/api/timesheets/statements/[0-9a-fA-F-]{36}/pdf$")
-
-    /** Signed completion PDFs, inventory schedules, and pay statements stay in private storage unless explicitly shared. */
-    fun isPrivateDocumentUrl(url: String?): Boolean {
-        if (!isTrustedOrigin(url)) return false
-        val path = Uri.parse(url).encodedPath.orEmpty()
-        return COMPLETION_PDF_PATH.matches(path) ||
-            INVENTORY_PDF_PATH.matches(path) ||
-            STATEMENT_PDF_PATH.matches(path)
-    }
-
     fun isTrustedOrigin(uri: Uri?): Boolean {
         if (uri == null) return false
         val scheme = uri.scheme?.lowercase() ?: return false

@@ -1,9 +1,6 @@
 package com.hfremovalsadelaide.invoices.ui
 
-import android.Manifest
-import android.app.Activity
 import android.net.Uri
-import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JsResult
@@ -57,7 +54,6 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -84,17 +80,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.hfremovalsadelaide.invoices.R
-import com.hfremovalsadelaide.invoices.pdf.DownloadNotificationHelper
-import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
-import com.hfremovalsadelaide.invoices.pdf.PdfActions
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
 import com.hfremovalsadelaide.invoices.ui.components.BrandedSplashOverlay
 import com.hfremovalsadelaide.invoices.ui.components.ConnectionErrorScreen
-import com.hfremovalsadelaide.invoices.ui.components.DocumentReadySheet
 import com.hfremovalsadelaide.invoices.ui.components.DownloadProgressBanner
 import com.hfremovalsadelaide.invoices.ui.components.JsDialogHost
 import com.hfremovalsadelaide.invoices.ui.components.OfflineStatusBanner
-import com.hfremovalsadelaide.invoices.ui.components.SavedDocumentsSheet
 import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
@@ -112,7 +103,6 @@ fun WorkspaceScreen(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val activity = context as? Activity
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -143,11 +133,6 @@ fun WorkspaceScreen(
         callback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
     }
 
-    // Android 13+ notification permission request (non-blocking if declined)
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { /* Downloads always succeed regardless of notification preference */ }
-
     val showSnackbar: (Int) -> Unit = { resId ->
         scope.launch {
             snackbarHostState.showSnackbar(
@@ -157,77 +142,15 @@ fun WorkspaceScreen(
         }
     }
 
-    val handleOpenDocument: (DownloadedDocument) -> Unit = { doc ->
-        val opened = PdfActions.openDocument(context, doc)
-        if (!opened) {
-            showSnackbar(R.string.error_no_pdf_viewer)
-        }
-    }
-
-    val handleShareDocument: (DownloadedDocument) -> Unit = { doc ->
-        PdfActions.shareDocument(context, doc)
-    }
-
-    val handlePrintDocument: (DownloadedDocument) -> Unit = { doc ->
-        val hostActivity = activity
-        if (hostActivity == null || !PdfActions.printPdf(hostActivity, doc)) {
-            showSnackbar(R.string.download_failed_generic)
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is WorkspaceEvent.ShowMessage -> showSnackbar(event.messageResId)
-                is WorkspaceEvent.PrintDocument -> handlePrintDocument(event.document)
-                is WorkspaceEvent.OpenExternalUri -> {
-                    val opened = PdfActions.openExternalUri(context, event.uri)
-                    showSnackbar(
-                        if (opened) R.string.external_link_opened else R.string.error_no_browser
-                    )
-                }
-                WorkspaceEvent.RequestNotificationPermissionIfNeeded -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !DownloadNotificationHelper.hasNotificationPermission(context)
-                    ) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-                WorkspaceEvent.SessionExpired -> {
-                    // Take the user straight to the login page, and say why.
-                    webViewRef?.loadUrl(TrustedOriginPolicy.PRODUCTION_URL)
-                    val result = snackbarHostState.showSnackbar(
-                        message = resources.getString(R.string.download_failed_auth),
-                        actionLabel = resources.getString(R.string.session_expired_action),
-                        duration = SnackbarDuration.Long
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        webViewRef?.loadUrl(TrustedOriginPolicy.PRODUCTION_URL)
-                    }
-                }
-            }
-        }
-    }
-
     LaunchedEffect(externalReloadSignal) {
         if (externalReloadSignal > 0) {
             webViewRef?.reload()
         }
     }
 
-    // Android Back button navigation: close sheets/dialogs first, then navigate WebView history
-    BackHandler(
-        enabled = uiState.activeDocument != null ||
-            uiState.showSavedDocumentsSheet ||
-            uiState.pendingJsDialog != null ||
-            (isActiveTab && uiState.canGoBack)
-    ) {
-        when {
-            uiState.pendingJsDialog != null -> viewModel.dismissJsDialog(confirmed = false)
-            uiState.activeDocument != null -> viewModel.dismissActiveDocument()
-            uiState.showSavedDocumentsSheet -> viewModel.dismissSavedDocumentsSheet()
-            isActiveTab && webViewRef?.canGoBack() == true -> webViewRef?.goBack()
-        }
+    BackHandler(enabled = uiState.pendingJsDialog != null || (isActiveTab && uiState.canGoBack)) {
+        if (uiState.pendingJsDialog != null) viewModel.dismissJsDialog(confirmed = false)
+        else if (webViewRef?.canGoBack() == true) webViewRef?.goBack()
     }
 
     DisposableEffect(Unit) {
@@ -476,45 +399,6 @@ fun WorkspaceScreen(
         BrandedSplashOverlay(
             visible = uiState.showSplash,
             modifier = Modifier.fillMaxSize()
-        )
-    }
-
-    val readyDoc = uiState.activeDocument
-    if (readyDoc != null) {
-        DocumentReadySheet(
-            document = readyDoc,
-            onOpen = {
-                viewModel.dismissActiveDocument()
-                handleOpenDocument(it)
-            },
-            onShare = {
-                viewModel.dismissActiveDocument()
-                handleShareDocument(it)
-            },
-            onPrint = {
-                viewModel.dismissActiveDocument()
-                handlePrintDocument(it)
-            },
-            onDismiss = { viewModel.dismissActiveDocument() }
-        )
-    }
-
-    if (uiState.showSavedDocumentsSheet) {
-        SavedDocumentsSheet(
-            documents = uiState.savedDocuments,
-            onOpen = {
-                viewModel.dismissSavedDocumentsSheet()
-                handleOpenDocument(it)
-            },
-            onShare = {
-                viewModel.dismissSavedDocumentsSheet()
-                handleShareDocument(it)
-            },
-            onPrint = {
-                viewModel.dismissSavedDocumentsSheet()
-                handlePrintDocument(it)
-            },
-            onDismiss = { viewModel.dismissSavedDocumentsSheet() }
         )
     }
 

@@ -97,7 +97,7 @@ class EncryptedStore(
         runCatching { File(dir, "$safeName.enc").delete() }
     }
 
-    /** Wipes every encrypted offline cache and queued payload on logout. */
+    /** Wipes all encrypted data in this store. Used by isolated test fixtures. */
     @Synchronized
     fun clearAll() {
         dir.listFiles()?.forEach { runCatching { it.delete() } }

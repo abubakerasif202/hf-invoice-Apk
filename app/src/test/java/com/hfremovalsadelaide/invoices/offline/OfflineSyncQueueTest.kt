@@ -1,5 +1,8 @@
 package com.hfremovalsadelaide.invoices.offline
 
+import com.hfremovalsadelaide.invoices.auth.AuthRepository
+import com.hfremovalsadelaide.invoices.auth.SessionUser
+import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.network.ApiResult
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
@@ -100,6 +103,100 @@ class OfflineSyncQueueTest {
 
         queue.dismiss(op3.idempotencyKey)
         assertEquals(0, queue.operations.value.size)
+    }
+
+    @Test
+    fun `logout removes departing account data and retains another encrypted queue`() {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store)
+        var departed: String? = null
+        val auth = AuthRepository(store, queue) { departed = it }
+        queue.bindAccount("worker-b")
+        val saved = queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job-b", "Scan", JSONObject())
+        queue.bindAccount("worker-a")
+        queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job-a", "Scan", JSONObject())
+        store.writeText("session_user", SessionUser("worker-a", "A", "", UserRole.MOVER, false, emptySet()).toJson().toString())
+        store.writeText(AuthRepository.snapshotKey("worker-a"), "synthetic snapshot")
+
+        auth.clearLocalSession(explicitLogout = true)
+
+        assertEquals("worker-a", departed)
+        assertNull(auth.cachedUser())
+        assertNull(store.readText(AuthRepository.snapshotKey("worker-a")))
+        assertTrue(queue.operations.value.isEmpty())
+        queue.bindAccount("worker-a")
+        assertTrue(queue.operations.value.isEmpty())
+        queue.bindAccount("worker-b")
+        assertEquals(saved.idempotencyKey, queue.operations.value.single().idempotencyKey)
+    }
+
+    @Test
+    fun `server revocation purges pending and previously failed payloads for that job only`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        var revoked = false
+        val queue = OfflineSyncQueue(store) { body ->
+            val results = JSONArray()
+            val operations = body.getJSONArray("operations")
+            for (idx in 0 until operations.length()) {
+                val op = operations.getJSONObject(idx)
+                if (op.getString("jobId") != "revoked-job") continue
+                results.put(JSONObject().put("idempotencyKey", op.getString("idempotencyKey"))
+                    .put("status", if (revoked || idx != 0) "rejected" else "conflict")
+                    .put("code", if (revoked) "assignment_revoked" else "")
+                )
+            }
+            ApiResult.Success(JSONObject().put("results", results))
+        }
+        queue.bindAccount("worker")
+        val payload = JSONObject().put("photoData", "synthetic sensitive bytes")
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Conflict", payload)
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Rejected", payload)
+        queue.flush()
+        assertEquals(setOf(QueueOpStatus.CONFLICT, QueueOpStatus.REJECTED), queue.operations.value.map { it.status }.toSet())
+
+        revoked = true
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Pending", payload)
+        val other = queue.enqueue(OfflineOpKind.JOB_PHOTO, "other-job", "Other", JSONObject())
+        val result = queue.flush() as ApiResult.Success
+        assertEquals(3, result.data.rejected)
+        assertEquals(1, result.data.remaining)
+        assertEquals(other.idempotencyKey, queue.operations.value.single().idempotencyKey)
+        assertTrue("synthetic sensitive bytes" !in store.readText("offline_queue_worker").orEmpty())
+    }
+
+    @Test
+    fun `stale assignment epoch removes only the previous grant and preserves current grant work`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store) { body ->
+            val op = body.getJSONArray("operations").getJSONObject(0)
+            val result = JSONObject().put("idempotencyKey", op.getString("idempotencyKey"))
+                .put("status", "rejected").put("code", "assignment_epoch_stale")
+            ApiResult.Success(JSONObject().put("results", JSONArray().put(result)))
+        }
+        queue.bindAccount("worker")
+        queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job", "Old scan", JSONObject(), assignmentEpoch = "old")
+        val current = queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job", "New scan", JSONObject(), assignmentEpoch = "current")
+        queue.flush()
+        assertEquals(current.idempotencyKey, queue.operations.value.single().idempotencyKey)
+    }
+
+    @Test
+    fun `the original assignment epoch survives persistence and is sent on replay`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store)
+        queue.bindAccount("worker")
+        queue.enqueue(OfflineOpKind.JOB_TIME_ACTION, "job", "Start", JSONObject().put("action", "start"), assignmentEpoch = "grant-1")
+
+        var replayedEpoch: String? = null
+        val reloaded = OfflineSyncQueue(store) { body ->
+            val operation = body.getJSONArray("operations").getJSONObject(0)
+            replayedEpoch = operation.getString("assignmentEpoch")
+            ApiResult.Success(JSONObject().put("results", JSONArray()))
+        }
+        reloaded.bindAccount("worker")
+        assertEquals("grant-1", reloaded.operations.value.single().assignmentEpoch)
+        reloaded.flush()
+        assertEquals("grant-1", replayedEpoch)
     }
 
     private fun assertNotNullId(k1: String, k2: String, payload: JSONObject?) {

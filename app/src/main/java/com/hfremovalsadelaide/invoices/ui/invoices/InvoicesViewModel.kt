@@ -15,6 +15,7 @@ import com.hfremovalsadelaide.invoices.data.PlatformRepository
 import com.hfremovalsadelaide.invoices.data.RateCard
 import com.hfremovalsadelaide.invoices.data.WorkspaceCompanyConfig
 import com.hfremovalsadelaide.invoices.network.ApiResult
+import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,9 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.UUID
 
 sealed interface InvoicesLoadState {
     data object Loading : InvoicesLoadState
@@ -90,6 +93,7 @@ data class InvoicesUiState(
     val rateCards: List<RateCard> = emptyList(),
     val selectedInvoice: InvoiceSummary? = null,
     val actionBusy: Boolean = false,
+    val paymentError: String? = null,
     val actionMessage: String? = null
 ) {
     val allInvoices: List<InvoiceSummary>
@@ -136,8 +140,46 @@ sealed interface InvoicesEvent {
     data object RequireSignIn : InvoicesEvent
 }
 
-class InvoicesViewModel(
-    private val repository: InvoiceApiRepository = InvoiceApiRepository()
+internal data class PaymentIntent(
+    val invoiceId: String,
+    val amount: String,
+    val date: String,
+    val reference: String,
+    val notes: String
+)
+
+internal class PendingPaymentRequests(
+    private val store: EncryptedStore? = null,
+    private val accountId: () -> String? = { null }
+) {
+    private val ids = mutableMapOf<String, String>()
+
+    private fun keyFor(payment: PaymentIntent): String {
+        val fields = listOf(accountId().orEmpty(), payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes)
+        val canonical = fields.joinToString("") { "${it.length}:$it" }
+        val hash = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return "payment_retry_" + hash.joinToString("") { "%02x".format(it) }
+    }
+
+    fun idFor(payment: PaymentIntent): String {
+        val key = keyFor(payment)
+        return ids.getOrPut(key) {
+            store?.readText(key) ?: UUID.randomUUID().toString().also { store?.writeText(key, it) }
+        }
+    }
+
+    fun confirm(payment: PaymentIntent) {
+        val key = keyFor(payment)
+        ids.remove(key)
+        store?.delete(key)
+    }
+
+    fun clear() = ids.clear()
+}
+
+class InvoicesViewModel internal constructor(
+    private val repository: InvoiceApiRepository = InvoiceApiRepository(),
+    private val pendingPayments: PendingPaymentRequests = PendingPaymentRequests()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InvoicesUiState())
@@ -145,6 +187,7 @@ class InvoicesViewModel(
 
     fun resetAccountState() {
         viewModelScope.coroutineContext.cancelChildren()
+        pendingPayments.clear()
         _uiState.value = InvoicesUiState()
     }
 
@@ -233,13 +276,25 @@ class InvoicesViewModel(
         _uiState.update { it.copy(actionMessage = null) }
     }
 
+    fun clearPaymentError() {
+        _uiState.update { it.copy(paymentError = null) }
+    }
+
     fun recordPayment(invoiceId: String, amount: String, date: String, reference: String, notes: String) {
-        if (amount.isBlank()) {
-            _uiState.update { it.copy(actionMessage = "Enter a valid payment amount.") }
+        val amountText = amount.trim()
+        val value = amountText.takeIf { it.matches(Regex("[0-9]{1,14}(?:[.][0-9]{1,2})?")) }?.toBigDecimalOrNull()
+        if (value == null || value.signum() <= 0) {
+            _uiState.update { it.copy(paymentError = "Enter a positive payment amount with no more than two decimal places.") }
             return
         }
-        runInvoiceAction("Payment recorded") {
-            repository.recordPayment(invoiceId, amount.trim(), date.trim(), reference.trim(), notes.trim())
+
+        val payment = PaymentIntent(invoiceId, value.stripTrailingZeros().toPlainString(), date.trim(), reference.trim(), notes.trim())
+        runInvoiceAction("Payment recorded", paymentDialog = true) {
+            val result = repository.recordPayment(
+                payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes, pendingPayments.idFor(payment)
+            )
+            if (result is InvoiceRepositoryResult.Success) pendingPayments.confirm(payment)
+            result
         }
     }
 
@@ -261,10 +316,14 @@ class InvoicesViewModel(
         }
     }
 
-    private fun runInvoiceAction(okMsg: String, call: suspend () -> InvoiceRepositoryResult<String>) {
+    private fun runInvoiceAction(
+        okMsg: String,
+        paymentDialog: Boolean = false,
+        call: suspend () -> InvoiceRepositoryResult<String>
+    ) {
         if (_uiState.value.actionBusy) return
         viewModelScope.launch {
-            _uiState.update { it.copy(actionBusy = true) }
+            _uiState.update { it.copy(actionBusy = true, paymentError = null) }
             when (val res = call()) {
                 is InvoiceRepositoryResult.Success -> {
                     _uiState.update { it.copy(actionBusy = false, actionMessage = okMsg, selectedInvoice = null) }
@@ -275,12 +334,24 @@ class InvoicesViewModel(
                     _events.tryEmit(InvoicesEvent.RequireSignIn)
                 }
                 InvoiceRepositoryResult.NetworkError -> {
-                    _uiState.update { it.copy(actionBusy = false, actionMessage = "No connection. Financial actions require live server verification.") }
+                    val message = if (paymentDialog) {
+                        "Payment confirmation was unavailable. Reconnect and retry the same details."
+                    } else {
+                        "No connection. Financial actions require live server verification."
+                    }
+                    setActionError(message, paymentDialog)
                 }
                 is InvoiceRepositoryResult.ServerError -> {
-                    _uiState.update { it.copy(actionBusy = false, actionMessage = res.message ?: "Action failed.") }
+                    setActionError(res.message ?: "Action failed.", paymentDialog)
                 }
             }
+        }
+    }
+
+    private fun setActionError(message: String, paymentDialog: Boolean) {
+        _uiState.update {
+            if (paymentDialog) it.copy(actionBusy = false, paymentError = message)
+            else it.copy(actionBusy = false, actionMessage = message)
         }
     }
 

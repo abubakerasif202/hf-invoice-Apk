@@ -170,6 +170,7 @@ object JobsApi : JobsGateway {
             overtimeMinutes = actual.optInt("overtimeMinutes", 0),
             waitActive = actual.optBoolean("waitActive", false),
             updatedAt = o.str("updatedAt"),
+            assignmentEpoch = o.str("assignmentEpoch"),
             crewEvents = crewEvents,
             timeline = timeline,
             conditionReports = conditionReports,
