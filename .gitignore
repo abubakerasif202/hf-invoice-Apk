@@ -13,5 +13,6 @@
 !debug.keystore
 keystore.properties
 .env
+/* cred.env
 
 .kotlin/
