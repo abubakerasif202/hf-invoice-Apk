@@ -1,5 +1,6 @@
 package com.hfremovalsadelaide.invoices.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,6 +48,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,11 +80,14 @@ import com.hfremovalsadelaide.invoices.network.NetworkMonitor
 import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import com.hfremovalsadelaide.invoices.data.QuoteDraftStore
+import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
+import com.hfremovalsadelaide.invoices.pdf.PdfActions
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
 import com.hfremovalsadelaide.invoices.settings.AppSettings
 import com.hfremovalsadelaide.invoices.ui.auth.BrandedSignInScreen
 import com.hfremovalsadelaide.invoices.ui.auth.SignInModalSheet
 import com.hfremovalsadelaide.invoices.ui.components.DownloadProgressBanner
+import com.hfremovalsadelaide.invoices.ui.components.WorkspaceDocumentSheets
 import com.hfremovalsadelaide.invoices.ui.components.SettingsSheet
 import com.hfremovalsadelaide.invoices.ui.customers.CrmLaunchIntent
 import com.hfremovalsadelaide.invoices.ui.customers.CustomersScreen
@@ -99,6 +105,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import kotlinx.coroutines.launch
 
 enum class AppDestination(
     val labelResId: Int,
@@ -149,7 +156,8 @@ fun MainAppShell(
     onJobIntentConsumed: () -> Unit = {}
 ) {
     val resources = LocalResources.current
-    val appContext = LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val appContext = context.applicationContext
     val appSettings = remember { AppSettings.get(appContext) }
     val networkMonitor = remember { NetworkMonitor(appContext) }
     val encryptedStore = remember { EncryptedStore(appContext) }
@@ -172,7 +180,8 @@ fun MainAppShell(
             initializer {
                 JobsViewModel(
                     gateway = JobsApi,
-                    onSnapshot = { snapshot ->
+                    onSnapshot = { JobsBackground.onSnapshot(appContext, it) },
+                    onAuthorizedSnapshot = { snapshot ->
                         val account = AuthRepository.readCachedUser(encryptedStore)
                         if (account != null && account.role.isWorkerOnly) {
                             val authorizedJobIds = snapshot.jobs.filter { job ->
@@ -182,7 +191,6 @@ fun MainAppShell(
                             }.map { it.id }.toSet()
                             workspaceViewModel.purgeRevokedJobDocuments(account.id, authorizedJobIds)
                         }
-                        JobsBackground.onSnapshot(appContext, snapshot)
                     },
                     onPreferences = { JobsBackground.saveEnabled(appContext, it) },
                     syncQueue = syncQueue,
@@ -252,6 +260,44 @@ fun MainAppShell(
     var bypassToWebAuth by rememberSaveable { mutableStateOf(false) }
     var webReloadSignal by remember { mutableIntStateOf(0) }
     val shellSnackbarHostState = remember { SnackbarHostState() }
+
+    val scope = rememberCoroutineScope()
+    fun showDocumentMessage(messageId: Int) {
+        scope.launch {
+            shellSnackbarHostState.showSnackbar(resources.getString(messageId), duration = SnackbarDuration.Short)
+        }
+    }
+    fun printDocument(document: DownloadedDocument) {
+        val activity = context as? Activity
+        if (activity == null || !PdfActions.printPdf(activity, document)) {
+            showDocumentMessage(R.string.download_failed_generic)
+        }
+    }
+    LaunchedEffect(workspaceViewModel) {
+        workspaceViewModel.events.collect { event ->
+            when (event) {
+                is WorkspaceEvent.ShowMessage -> showDocumentMessage(event.messageResId)
+                is WorkspaceEvent.PrintDocument -> printDocument(event.document)
+                is WorkspaceEvent.OpenExternalUri -> {
+                    showDocumentMessage(
+                        if (PdfActions.openExternalUri(context, event.uri)) R.string.external_link_opened
+                        else R.string.error_no_browser
+                    )
+                }
+                WorkspaceEvent.SessionExpired -> {
+                    platformViewModel.refreshSession()
+                    scope.launch {
+                        if (shellSnackbarHostState.showSnackbar(
+                                message = resources.getString(R.string.download_failed_auth),
+                                actionLabel = resources.getString(R.string.session_expired_action),
+                                duration = SnackbarDuration.Long
+                            ) == SnackbarResult.ActionPerformed
+                        ) platformViewModel.openSignInSheet()
+                    }
+                }
+            }
+        }
+    }
 
     val visibleTabs = remember(platformState.user) { RoleUiPolicy.visibleDestinations(platformState.user) }
     LaunchedEffect(visibleTabs) {
@@ -703,6 +749,15 @@ fun MainAppShell(
         }
 
     }
+
+    WorkspaceDocumentSheets(
+        state = workspaceState,
+        onDismissActive = workspaceViewModel::dismissActiveDocument,
+        onDismissSaved = workspaceViewModel::dismissSavedDocumentsSheet,
+        onOpen = { if (!PdfActions.openDocument(context, it)) showDocumentMessage(R.string.error_no_pdf_viewer) },
+        onShare = { if (!PdfActions.shareDocument(context, it)) showDocumentMessage(R.string.download_failed_generic) },
+        onPrint = ::printDocument
+    )
 
     if (showSettingsSheet) {
         SettingsSheet(

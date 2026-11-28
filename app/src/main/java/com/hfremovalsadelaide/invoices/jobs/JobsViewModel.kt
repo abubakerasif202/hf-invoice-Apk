@@ -98,7 +98,8 @@ class JobsViewModel(
     private val cacheRead: () -> String? = { null },
     private val cacheWrite: (String) -> Unit = {},
     private val isNetworkAvailable: () -> Boolean = { true },
-    private val scheduleOfflineSync: () -> Unit = {}
+    private val scheduleOfflineSync: () -> Unit = {},
+    private val onAuthorizedSnapshot: (JobsSnapshot) -> Unit = {}
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(JobsUiState())
@@ -141,6 +142,7 @@ class JobsViewModel(
                         isFromOfflineCache = false
                     )
                 }
+                onAuthorizedSnapshot(r.value)
                 onSnapshot(r.value)
             }
             JobsResult.AuthRequired -> _state.update { it.copy(loading = false, authRequired = true) }
@@ -652,7 +654,7 @@ class JobsViewModel(
         _state.update { it.copy(preferences = next) }
         onPreferences(next)
         viewModelScope.launch { gateway.savePreferences(next) }
-        _state.value.snapshot?.let(onSnapshot)
+        _state.value.takeUnless { it.isFromOfflineCache }?.snapshot?.let(onSnapshot)
     }
 
     fun selectView(view: CalendarView) = _state.update { it.copy(view = view) }

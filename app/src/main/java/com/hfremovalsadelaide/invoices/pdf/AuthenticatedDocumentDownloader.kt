@@ -95,7 +95,7 @@ class AuthenticatedDocumentDownloader(
         internal fun purgeRevokedJobDocuments(context: Context, accountId: String, authorizedJobIds: Set<String>) =
             synchronized(cacheLock) {
                 val authorized = authorizedJobIds.map { it.lowercase(Locale.ROOT) }.toSet()
-                allowedJobsByAccount[accountId] = authorized
+                if (allowedJobsByAccount.put(accountId, authorized) != authorized) cacheGeneration++
                 val dir = accountDirectory(context, accountId)
                 val revokedDirectories = dir.listFiles().orEmpty().filter {
                     it.isDirectory && it.name.startsWith("job-") && it.name.removePrefix("job-") !in authorized
@@ -271,9 +271,6 @@ class AuthenticatedDocumentDownloader(
                 synchronized(cacheLock) {
                     downloadContext.ensureActive()
                     if (generation != cacheGeneration || owner != accountId()) return DownloadOutcome.AuthRequired
-                    if (jobId != null && allowedJobsByAccount[owner]?.contains(jobId) == false) {
-                        return DownloadOutcome.Failure(R.string.download_failed_generic)
-                    }
                     val directory = accountDirectory(context, owner)
                     val scopeDirectory = File(directory, if (jobId == null) "other" else "job-$jobId")
                     val copy = writePrivateShareCopy(scopeDirectory, sanitizedName, responseBytes)

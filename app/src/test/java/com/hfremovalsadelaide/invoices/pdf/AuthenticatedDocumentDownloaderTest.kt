@@ -390,7 +390,10 @@ class AuthenticatedDocumentDownloaderTest {
             AuthenticatedDocumentDownloader.purgeRevokedJobDocuments(context, account, emptySet())
             assertFalse(doc.localFile.exists())
             assertTrue(downloader.listCachedDocuments().isEmpty())
-            assertTrue(download(downloader, completionUrl) is DownloadOutcome.Failure)
+            // Document Centre can contain an older assignment outside the current Jobs view.
+            // A fresh authenticated download may open it even though it is hidden from saved files.
+            assertTrue(download(downloader, completionUrl) is DownloadOutcome.Success)
+            assertTrue(downloader.listCachedDocuments().isEmpty())
         } finally {
             AuthenticatedDocumentDownloader.clearCachedDocuments(context, account)
         }

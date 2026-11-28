@@ -129,8 +129,9 @@ class OfflineSyncQueue(
         if (owner == null) return ApiResult.AuthRequired
         if (pending.isEmpty()) return ApiResult.Success(SyncFlushSummary(remaining = _operations.value.size))
 
+        val submitted = pending.take(50)
         val batch = JSONArray()
-        pending.take(50).forEach { op ->
+        submitted.forEach { op ->
             val obj = JSONObject(op.payload.toString())
             obj.put("idempotencyKey", op.idempotencyKey)
             obj.put("deviceRecordedAt", op.deviceRecordedAt)
@@ -153,25 +154,41 @@ class OfflineSyncQueue(
                     val key = item.optString("idempotencyKey")
                     if (key.isNotBlank()) byKey[key] = item
                 }
+                val revokedJobs = mutableSetOf<String>()
+                val staleGrants = mutableSetOf<Pair<String, String?>>()
+                submitted.forEach { op ->
+                    val outcome = byKey[op.idempotencyKey]
+                    if (outcome?.optString("status") == "rejected") {
+                        when (outcome.optString("code")) {
+                            "assignment_revoked" -> revokedJobs += op.jobId
+                            "assignment_epoch_stale" -> staleGrants += op.jobId to op.assignmentEpoch
+                        }
+                    }
+                }
                 var applied = 0
                 var deduped = 0
                 var conflicts = 0
                 var rejected = 0
                 val remainingList = _operations.value.mapNotNull { op ->
-                    val outcome = byKey[op.idempotencyKey] ?: return@mapNotNull op
-                    val error = outcome.optString("error").takeIf { it.isNotBlank() }
-                    when (outcome.optString("status")) {
-                        "applied" -> { applied++; null }
-                        "deduped" -> { deduped++; null }
-                        "conflict" -> {
+                    val outcome = byKey[op.idempotencyKey]
+                    val status = outcome?.optString("status")
+                    val error = outcome?.optString("error")?.takeIf { it.isNotBlank() }
+                    when {
+                        status == "applied" -> { applied++; null }
+                        status == "deduped" -> { deduped++; null }
+                        op.jobId in revokedJobs || (op.jobId to op.assignmentEpoch) in staleGrants -> {
+                            // Remove every copy of payloads associated with the withdrawn grant.
+                            rejected++
+                            null
+                        }
+                        outcome == null -> op
+                        status == "conflict" -> {
                             conflicts++
                             op.copy(status = QueueOpStatus.CONFLICT, error = error ?: "Server has newer record")
                         }
                         else -> {
                             rejected++
-                            // A revoked worker must no longer retain this customer payload locally.
-                            if (outcome.optString("code") == "assignment_revoked") null
-                            else op.copy(status = QueueOpStatus.REJECTED, error = error ?: "Rejected by server")
+                            op.copy(status = QueueOpStatus.REJECTED, error = error ?: "Rejected by server")
                         }
                     }
                 }

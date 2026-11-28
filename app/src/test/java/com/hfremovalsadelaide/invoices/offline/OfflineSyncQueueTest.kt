@@ -131,21 +131,53 @@ class OfflineSyncQueueTest {
     }
 
     @Test
-    fun `the server can revoke a queued operation and remove its local payload`() = runTest {
+    fun `server revocation purges pending and previously failed payloads for that job only`() = runTest {
         val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        var revoked = false
         val queue = OfflineSyncQueue(store) { body ->
-            val id = body.getJSONArray("operations").getJSONObject(0).getString("idempotencyKey")
-            ApiResult.Success(JSONObject().put("results", JSONArray().put(
-                JSONObject().put("idempotencyKey", id).put("status", "rejected").put("code", "assignment_revoked")
-            )))
+            val results = JSONArray()
+            val operations = body.getJSONArray("operations")
+            for (idx in 0 until operations.length()) {
+                val op = operations.getJSONObject(idx)
+                if (op.getString("jobId") != "revoked-job") continue
+                results.put(JSONObject().put("idempotencyKey", op.getString("idempotencyKey"))
+                    .put("status", if (revoked || idx != 0) "rejected" else "conflict")
+                    .put("code", if (revoked) "assignment_revoked" else "")
+                )
+            }
+            ApiResult.Success(JSONObject().put("results", results))
         }
         queue.bindAccount("worker")
-        queue.enqueue(OfflineOpKind.JOB_PHOTO, "job", "Photo", JSONObject().put("photoData", "synthetic sensitive bytes"))
+        val payload = JSONObject().put("photoData", "synthetic sensitive bytes")
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Conflict", payload)
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Rejected", payload)
+        queue.flush()
+        assertEquals(setOf(QueueOpStatus.CONFLICT, QueueOpStatus.REJECTED), queue.operations.value.map { it.status }.toSet())
+
+        revoked = true
+        queue.enqueue(OfflineOpKind.JOB_PHOTO, "revoked-job", "Pending", payload)
+        val other = queue.enqueue(OfflineOpKind.JOB_PHOTO, "other-job", "Other", JSONObject())
         val result = queue.flush() as ApiResult.Success
-        assertEquals(1, result.data.rejected)
-        assertEquals(0, result.data.remaining)
-        assertTrue(queue.operations.value.isEmpty())
-        assertEquals("[]", store.readText("offline_queue_worker"))
+        assertEquals(3, result.data.rejected)
+        assertEquals(1, result.data.remaining)
+        assertEquals(other.idempotencyKey, queue.operations.value.single().idempotencyKey)
+        assertTrue("synthetic sensitive bytes" !in store.readText("offline_queue_worker").orEmpty())
+    }
+
+    @Test
+    fun `stale assignment epoch removes only the previous grant and preserves current grant work`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store) { body ->
+            val op = body.getJSONArray("operations").getJSONObject(0)
+            val result = JSONObject().put("idempotencyKey", op.getString("idempotencyKey"))
+                .put("status", "rejected").put("code", "assignment_epoch_stale")
+            ApiResult.Success(JSONObject().put("results", JSONArray().put(result)))
+        }
+        queue.bindAccount("worker")
+        queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job", "Old scan", JSONObject(), assignmentEpoch = "old")
+        val current = queue.enqueue(OfflineOpKind.INVENTORY_SCAN, "job", "New scan", JSONObject(), assignmentEpoch = "current")
+        queue.flush()
+        assertEquals(current.idempotencyKey, queue.operations.value.single().idempotencyKey)
     }
 
     @Test

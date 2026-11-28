@@ -69,6 +69,31 @@ class JobsViewModelTest {
     }
 
     @Test
+    fun `offline cached jobs and notification preferences do not authorize private documents`() = runTest(dispatcher) {
+        val cached = snapshot(job())
+        val gateway = Fake(JobsResult.Success(cached))
+        var online = false
+        val authorized = mutableListOf<JobsSnapshot>()
+        val vm = JobsViewModel(
+            gateway = gateway,
+            cacheRead = { JobSnapshotCodec.encode(cached) },
+            isNetworkAvailable = { online },
+            onAuthorizedSnapshot = { authorized += it }
+        )
+        vm.load()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isFromOfflineCache)
+        vm.setPreference(NotificationCategory.entries.first(), false)
+        advanceUntilIdle()
+        assertTrue(authorized.isEmpty())
+
+        online = true
+        vm.load()
+        advanceUntilIdle()
+        assertEquals(listOf(cached), authorized)
+    }
+
+    @Test
     fun `start calls the server action then refreshes, and a second tap while busy is ignored`() = runTest(dispatcher) {
         val f = Fake(JobsResult.Success(snapshot(job()))); val v = vm(f); v.load(); advanceUntilIdle(); f.calls.clear()
         v.act("j1", "start"); v.act("j1", "start"); advanceUntilIdle()

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.R
 import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
 import com.hfremovalsadelaide.invoices.ui.JsDialogRequest
+import com.hfremovalsadelaide.invoices.ui.WorkspaceUiState
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.ForestSoftTint
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
@@ -57,6 +58,35 @@ import com.hfremovalsadelaide.invoices.ui.theme.GoldSoftTint
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import java.text.DateFormat
 import java.util.Date
+
+@Composable
+internal fun WorkspaceDocumentSheets(
+    state: WorkspaceUiState,
+    onDismissActive: () -> Unit,
+    onDismissSaved: () -> Unit,
+    onOpen: (DownloadedDocument) -> Unit,
+    onShare: (DownloadedDocument) -> Unit,
+    onPrint: (DownloadedDocument) -> Unit
+) {
+    val active = state.activeDocument
+    if (active != null) {
+        DocumentReadySheet(
+            document = active,
+            onOpen = { onDismissActive(); onOpen(it) },
+            onShare = { onDismissActive(); onShare(it) },
+            onPrint = { onDismissActive(); onPrint(it) },
+            onDismiss = onDismissActive
+        )
+    } else if (state.showSavedDocumentsSheet) {
+        SavedDocumentsSheet(
+            documents = state.savedDocuments,
+            onOpen = { onDismissSaved(); onOpen(it) },
+            onShare = { onDismissSaved(); onShare(it) },
+            onPrint = { onDismissSaved(); onPrint(it) },
+            onDismiss = onDismissSaved
+        )
+    }
+}
 
 /**
  * Bottom sheet displayed immediately after an invoice PDF or CSV export finishes downloading,
@@ -358,7 +388,7 @@ fun SavedDocumentsSheet(
                             .heightIn(max = 380.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(documents, key = { it.fileName }) { doc ->
+                        items(documents, key = { it.localFile.absolutePath }) { doc ->
                             SavedDocumentRow(
                                 document = doc,
                                 onOpen = { onOpen(doc) },
