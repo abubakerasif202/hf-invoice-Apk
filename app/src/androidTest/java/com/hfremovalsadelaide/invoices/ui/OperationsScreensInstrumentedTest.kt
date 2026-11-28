@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,6 +35,10 @@ import com.hfremovalsadelaide.invoices.data.AssistantItemRecord
 import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
 import com.hfremovalsadelaide.invoices.data.DocumentCenterEntryRecord
 import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
+import com.hfremovalsadelaide.invoices.data.EnquiryContact
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerCandidate
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
 import com.hfremovalsadelaide.invoices.data.GmailEnquiryRecord
 import com.hfremovalsadelaide.invoices.data.OpenInvoiceShort
 import com.hfremovalsadelaide.invoices.data.PushDeliveryStatusRecord
@@ -49,6 +54,8 @@ import com.hfremovalsadelaide.invoices.settings.ThemeMode
 import com.hfremovalsadelaide.invoices.ui.more.AssistantBriefingScreen
 import com.hfremovalsadelaide.invoices.ui.more.DocumentCenterScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryInboxScreen
+import com.hfremovalsadelaide.invoices.ui.more.EnquiryCustomerReviewDialog
+import com.hfremovalsadelaide.invoices.ui.more.InvoiceMatchDialog
 import com.hfremovalsadelaide.invoices.ui.more.ReconciliationScreen
 import com.hfremovalsadelaide.invoices.ui.more.SubcontractorPortalScreen
 import com.hfremovalsadelaide.invoices.ui.theme.HFRemovalsTheme
@@ -169,8 +176,55 @@ class OperationsScreensInstrumentedTest {
         val vm = offlineViewModel()
         captureVariants("t6_enquiry_inbox") { EnquiryInboxScreen(state, vm) }
         rule.onNodeWithTag("enquiry_inbox_screen").assertIsDisplayed()
-        rule.onNodeWithText("Create Quote Draft").assertIsDisplayed()
+        rule.onNodeWithText("Review Customer").assertIsDisplayed()
         rule.onNodeWithText("(No subject)").assertIsDisplayed()
+    }
+
+    @Test
+    fun enquiryReviewRequiresAnExplicitCustomerChoice() {
+        val choices = mutableListOf<EnquiryCustomerChoice>()
+        val review = EnquiryCustomerReview(
+            enquiryId = "synthetic-enquiry",
+            suggestedContact = EnquiryContact("Email Sender", "sender@example.invalid", ""),
+            candidates = listOf(
+                EnquiryCustomerCandidate("a", EnquiryContact("Customer A", "a@example.invalid", "")),
+                EnquiryCustomerCandidate("b", EnquiryContact("Customer B", "b@example.invalid", ""))
+            )
+        )
+        rule.setContent {
+            HFRemovalsTheme {
+                EnquiryCustomerReviewDialog(review, busy = false, onDismiss = {}, onConfirm = { choices += it })
+            }
+        }
+        rule.onNodeWithText("Create Quote Draft").assertIsNotEnabled()
+        rule.onNodeWithText("Customer B").performClick()
+        rule.onNodeWithText("Create Quote Draft").performClick()
+        rule.onNodeWithText("Create a new customer").performClick()
+        rule.onNodeWithText("Create Quote Draft").performClick()
+        assertEquals(listOf(EnquiryCustomerChoice.Existing("b"), EnquiryCustomerChoice.New), choices)
+    }
+
+    @Test
+    fun partialPaymentRequiresSelectionAndConfirmation() {
+        val choices = mutableListOf<String>()
+        val entry = BankReconciliationEntryRecord(
+            "synthetic-bank", "inbound", "2026-11-27", "25.00", "TRANSFER", "Synthetic payer", "", "unmatched", null, null
+        )
+        val invoices = listOf(
+            OpenInvoiceShort("first", "INV-TEST-1", "Customer A", "issued", "", "100.00", "100.00"),
+            OpenInvoiceShort("second", "INV-TEST-2", "Customer B", "issued", "", "100.00", "100.00")
+        )
+        rule.setContent {
+            HFRemovalsTheme {
+                InvoiceMatchDialog(entry, invoices, null, onDismiss = {}, onConfirm = { choices += it.id })
+            }
+        }
+        rule.onNodeWithText("Confirm Match").assertIsNotEnabled()
+        rule.onNodeWithText("Receipt: $25.00 · Ref: TRANSFER").assertIsDisplayed()
+        rule.onNodeWithText("INV-TEST-2 · Customer B").performClick()
+        assertEquals(emptyList<String>(), choices)
+        rule.onNodeWithText("Confirm Match").performClick()
+        assertEquals(listOf("second"), choices)
     }
 
     @Test

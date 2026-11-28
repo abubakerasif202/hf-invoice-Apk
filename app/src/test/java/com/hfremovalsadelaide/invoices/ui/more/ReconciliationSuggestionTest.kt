@@ -39,6 +39,29 @@ class ReconciliationSuggestionTest {
     }
 
     @Test
+    fun `duplicate exact balances require explicit selection`() {
+        assertNull(suggest("", "300", invoices + Inv("INV-TEST-3", "300.0")))
+    }
+
+    @Test
+    fun `conflicting references and duplicate numbers require explicit selection`() {
+        assertNull(suggest("INV-TEST-1 / INV-TEST-2", "300"))
+        assertNull(suggest("INV-TEST-2", "300", invoices + Inv("INV-TEST-2", "300")))
+    }
+
+    @Test
+    fun `unknown or longer hyphenated invoice reference cannot match by amount alone`() {
+        assertNull(suggest("INV-TEST-2-OLD", "300"))
+        assertNull(suggest("INV-PAID-27", "300"))
+    }
+
+    @Test
+    fun `a validated reference can suggest a partial receipt, whereas amount alone cannot`() {
+        assertEquals("INV-TEST-1", suggest("Invoice INV-TEST-1", "250")?.number)
+        assertNull(suggest("No invoice reference", "250"))
+    }
+
+    @Test
     fun `compares statement amounts numerically`() {
         assertTrue(amountsEqual("450", "450.00"))
         assertFalse(amountsEqual("450.01", "450.00"))

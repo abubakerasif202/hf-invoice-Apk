@@ -268,14 +268,18 @@ fun JobDetailScreen(
                             if (a.workerResponseNote.isNotBlank()) {
                                 Text("Worker note: ${a.workerResponseNote}", style = MaterialTheme.typography.labelSmall)
                             }
-                            if (currentStaffId != null && a.staffId == currentStaffId && a.confirmationStatus in listOf("pending_acceptance", "worker_declined")) {
+                            val ownsAssignment = currentStaffId != null && a.staffId == currentStaffId
+                            val canRespond = a.confirmationStatus in setOf("pending_acceptance", "worker_accepted", "confirmed")
+                            if (ownsAssignment && canRespond) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onRespondAssignment("accept", "") },
-                                        enabled = !busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
-                                        modifier = Modifier.testTag("assignment_accept_btn")
-                                    ) { Text("Accept Assignment") }
+                                    if (a.confirmationStatus == "pending_acceptance") {
+                                        Button(
+                                            onClick = { onRespondAssignment("accept", "") },
+                                            enabled = !busy,
+                                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
+                                            modifier = Modifier.testTag("assignment_accept_btn")
+                                        ) { Text("Accept Assignment") }
+                                    }
                                     OutlinedButton(
                                         onClick = { onRespondAssignment("decline", "") },
                                         enabled = !busy,
@@ -283,14 +287,16 @@ fun JobDetailScreen(
                                     ) { Text("Decline") }
                                 }
                             }
-                            if (canDispatch && a.confirmationStatus != "confirmed") {
+                            if (canDispatch && canRespond && a.staffId != null) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onApproveAssignment(a.staffId, a.assignee, "confirm") },
-                                        enabled = !busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
-                                        modifier = Modifier.testTag("assignment_confirm_btn")
-                                    ) { Text("Confirm Assignment") }
+                                    if (a.confirmationStatus == "worker_accepted") {
+                                        Button(
+                                            onClick = { onApproveAssignment(a.staffId, a.assignee, "confirm") },
+                                            enabled = !busy,
+                                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
+                                            modifier = Modifier.testTag("assignment_confirm_btn")
+                                        ) { Text("Confirm Assignment") }
+                                    }
                                     OutlinedButton(
                                         onClick = { onApproveAssignment(a.staffId, a.assignee, "reject") },
                                         enabled = !busy,

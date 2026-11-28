@@ -12,6 +12,8 @@ import com.hfremovalsadelaide.invoices.data.CrmSnapshot
 import com.hfremovalsadelaide.invoices.data.CustomerSummary
 import com.hfremovalsadelaide.invoices.data.DocumentCenterEntryRecord
 import com.hfremovalsadelaide.invoices.data.DuplicateCustomerMatch
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
+import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
 import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
 import com.hfremovalsadelaide.invoices.data.FleetSnapshot
 import com.hfremovalsadelaide.invoices.data.NotificationFeedItem
@@ -107,6 +109,7 @@ data class PlatformUiState(
     val pushStatus: PushDeliveryStatusRecord? = null,
     val myAvailability: List<AvailabilityEntryRecord> = emptyList(),
     val enquiries: EnquiriesSnapshot? = null,
+    val enquiryReview: EnquiryCustomerReview? = null,
     val assistant: AssistantBriefingRecord? = null,
     val reconciliation: ReconciliationOverviewRecord? = null,
     val documents: List<DocumentCenterEntryRecord> = emptyList(),
@@ -1042,15 +1045,37 @@ class PlatformViewModel(
         }
     }
 
-    fun convertEnquiryToQuote(enquiryId: String) = accountScope.launch {
+    fun reviewEnquiryCustomer(enquiryId: String) = accountScope.launch {
+        if (_state.value.loadingModule) return@launch
+        _state.update { it.copy(loadingModule = true, enquiryReview = null) }
+        when (val res = OperationsRepository.fetchEnquiryReview(enquiryId)) {
+            is ApiResult.Success -> _state.update { it.copy(loadingModule = false, enquiryReview = res.data) }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun dismissEnquiryReview() {
+        if (!_state.value.loadingModule) _state.update { it.copy(enquiryReview = null) }
+    }
+
+    fun convertEnquiryToQuote(enquiryId: String, choice: EnquiryCustomerChoice) = accountScope.launch {
+        val review = _state.value.enquiryReview ?: return@launch
+        if (_state.value.loadingModule || review.enquiryId != enquiryId) return@launch
+        if (choice is EnquiryCustomerChoice.Existing && review.candidates.none { it.id == choice.customerId }) return@launch
         _state.update { it.copy(loadingModule = true) }
-        when (val res = OperationsRepository.convertEnquiryToQuote(enquiryId)) {
+        when (val res = OperationsRepository.convertEnquiryToQuote(enquiryId, choice)) {
             is ApiResult.Success -> {
-                _state.update { it.copy(loadingModule = false, feedbackMessage = "Quote draft ${res.data} created") }
+                _state.update {
+                    it.copy(loadingModule = false, enquiryReview = null, feedbackMessage = "Quote draft ${res.data} created")
+                }
                 loadEnquiries()
                 loadCrm()
             }
-            else -> handleMutationFailure(res)
+            else -> {
+                // Return to the list so stale candidates cannot be confirmed again without a fresh review.
+                _state.update { it.copy(enquiryReview = null) }
+                handleMutationFailure(res)
+            }
         }
     }
 
