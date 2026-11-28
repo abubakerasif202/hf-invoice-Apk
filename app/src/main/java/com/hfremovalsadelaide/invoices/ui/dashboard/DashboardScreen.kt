@@ -409,7 +409,7 @@ fun DashboardScreen(
                 val missingCount = jobsSnapshot?.missingInfoIds?.size ?: 0
                 val fleetAlerts = platformState.fleet?.alerts.orEmpty()
                 val fleetOverlaps = platformState.fleet?.overlaps.orEmpty()
-                val pendingPortal = platformState.crm?.portalSubmissions?.count { it.status == "pending" } ?: 0
+                val pendingPortal = platformState.crm?.portalSubmissions?.count { it.status == "pending_review" } ?: 0
 
                 if (conflictCount > 0 || missingCount > 0 || fleetAlerts.isNotEmpty() || fleetOverlaps.isNotEmpty() || pendingPortal > 0) {
                     item(key = "alerts") {

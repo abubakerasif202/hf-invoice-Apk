@@ -24,11 +24,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +65,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.auth.UserRole
+import com.hfremovalsadelaide.invoices.jobs.Job
 import com.hfremovalsadelaide.invoices.jobs.JobFormat
 import com.hfremovalsadelaide.invoices.offline.QueueOpStatus
 import com.hfremovalsadelaide.invoices.ui.MoreSection
@@ -86,6 +93,9 @@ fun MoreRouterScreen(
     onDownloadStatementPdf: (statementId: String) -> Unit,
     onOpenJob: (String) -> Unit,
     workspaceContent: @Composable () -> Unit,
+    assignedJobs: List<Job> = emptyList(),
+    onRespondAssignment: (jobId: String, decision: String) -> Unit = { _, _ -> },
+    onDownloadDocument: (url: String, mimeType: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     if (section == MoreSection.WORKSPACE) {
@@ -107,10 +117,15 @@ fun MoreRouterScreen(
         val title = when (section) {
             MoreSection.HUB -> "Operations Hub"
             MoreSection.STAFF -> "Staff & Permissions"
+            MoreSection.SUBCONTRACTOR_PORTAL -> "Subcontractor Portal"
             MoreSection.FLEET -> "Vehicles & Fleet"
             MoreSection.PRICING -> "Pricing & Service Catalogue"
             MoreSection.TIMESHEETS -> "Timesheets & Pay"
+            MoreSection.RECONCILIATION -> "Payment Reconciliation"
             MoreSection.ANALYTICS -> "Reports & Analytics"
+            MoreSection.DOCUMENTS -> "Document Centre"
+            MoreSection.ENQUIRIES -> "Email Enquiries"
+            MoreSection.ASSISTANT -> "Operations Assistant"
             MoreSection.NOTIFICATIONS -> "Notifications"
             MoreSection.OFFLINE_QUEUE -> "Offline Sync Queue"
             MoreSection.WORKSPACE -> "Workspace"
@@ -148,12 +163,24 @@ fun MoreRouterScreen(
         when (section) {
             MoreSection.HUB -> MoreHubGrid(platformState, onSelectSection, onOpenSettings)
             MoreSection.STAFF -> StaffScreen(platformState, platformViewModel)
+            MoreSection.SUBCONTRACTOR_PORTAL -> SubcontractorPortalScreen(
+                state = platformState,
+                vm = platformViewModel,
+                assignedJobs = assignedJobs,
+                onOpenJob = onOpenJob,
+                onRespondAssignment = onRespondAssignment,
+                onDownloadStatementPdf = onDownloadStatementPdf
+            )
             MoreSection.FLEET -> FleetScreen(platformState) { name, rego, vehicleClass, tonnes ->
                 platformViewModel.saveVehicle(null, name, rego, vehicleClass, tonnes, "available", null, null, "")
             }
             MoreSection.PRICING -> PricingAdminScreen(platformState, platformViewModel)
             MoreSection.TIMESHEETS -> TimesheetsScreen(platformState, platformViewModel, onDownloadStatementPdf)
+            MoreSection.RECONCILIATION -> ReconciliationScreen(platformState, platformViewModel)
             MoreSection.ANALYTICS -> AnalyticsScreen(platformState, onDownloadCsvExport)
+            MoreSection.DOCUMENTS -> DocumentCenterScreen(platformState, onDownloadDocument)
+            MoreSection.ENQUIRIES -> EnquiryInboxScreen(platformState, platformViewModel)
+            MoreSection.ASSISTANT -> AssistantBriefingScreen(platformState, platformViewModel, onOpenJob)
             MoreSection.NOTIFICATIONS -> NotificationsScreen(platformState, platformViewModel, onOpenJob)
             MoreSection.OFFLINE_QUEUE -> OfflineQueueScreen(platformState, platformViewModel)
             MoreSection.WORKSPACE -> Unit
@@ -180,6 +207,77 @@ private fun MoreHubGrid(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (user?.role == UserRole.SUBCONTRACTOR) {
+            item {
+                MoreRowItem(
+                    icon = Icons.Rounded.VerifiedUser,
+                    title = "Subcontractor Portal",
+                    subtitle = "Compliance, availability, assigned jobs & pay statements",
+                    onClick = { onSelectSection(MoreSection.SUBCONTRACTOR_PORTAL) },
+                    testTag = "more_subcontractor_portal"
+                )
+            }
+        }
+        if (user?.can("crm.read") == true) {
+            item {
+                MoreRowItem(
+                    icon = Icons.Rounded.MailOutline,
+                    title = "Email Enquiry Inbox",
+                    subtitle = moduleCountSubtitle(
+                        count = state.enquiries?.enquiries?.count { it.status == "pending_review" },
+                        noun = "pending",
+                        detail = "Review untrusted Gmail/email enquiries",
+                        loading = state.loadingModule
+                    ),
+                    onClick = { onSelectSection(MoreSection.ENQUIRIES) },
+                    testTag = "more_enquiries"
+                )
+            }
+        }
+        item {
+            MoreRowItem(
+                icon = Icons.Rounded.Assistant,
+                title = "Operations Assistant & Digest",
+                subtitle = moduleCountSubtitle(
+                    count = state.assistant?.totalItems,
+                    noun = "action items",
+                    detail = state.pushStatus?.let { if (it.operational) "Push verified" else "In-app & local reminders" } ?: "Daily operational briefing",
+                    loading = state.loadingModule
+                ),
+                onClick = { onSelectSection(MoreSection.ASSISTANT) },
+                testTag = "more_assistant"
+            )
+        }
+        if (user?.can("invoices.read") == true) {
+            item {
+                MoreRowItem(
+                    icon = Icons.Rounded.AccountBalance,
+                    title = "Payment Reconciliation",
+                    subtitle = moduleCountSubtitle(
+                        count = state.reconciliation?.summary?.let { it.unmatchedInboundCount + it.unmatchedOutboundCount },
+                        noun = "unmatched",
+                        detail = "Cash vs invoiced & subcontractor payouts",
+                        loading = state.loadingModule
+                    ),
+                    onClick = { onSelectSection(MoreSection.RECONCILIATION) },
+                    testTag = "more_reconciliation"
+                )
+            }
+        }
+        item {
+            MoreRowItem(
+                icon = Icons.Rounded.FolderOpen,
+                title = "Document Centre",
+                subtitle = moduleCountSubtitle(
+                    count = state.documents.size.takeIf { state.documents.isNotEmpty() },
+                    noun = "documents",
+                    detail = "Job sheets, quotes, invoices, statements & CSV",
+                    loading = state.loadingModule
+                ),
+                onClick = { onSelectSection(MoreSection.DOCUMENTS) },
+                testTag = "more_documents"
+            )
+        }
         if (user?.can("staff.manage") == true) {
             item {
                 MoreRowItem(
@@ -629,13 +727,14 @@ private fun AnalyticsScreen(state: PlatformUiState, onDownloadCsvExport: () -> U
 }
 
 @Composable
-private fun MetricRow(label: String, value: String) {
+internal fun MetricRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotificationsScreen(
     state: PlatformUiState,
@@ -643,9 +742,30 @@ private fun NotificationsScreen(
     onOpenJob: (String) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(16.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             OutlinedButton(onClick = { vm.refreshNotificationsOnServer() }) {
                 Text("Check for New Alerts")
+            }
+            if (state.unreadNotificationsCount > 0) {
+                OutlinedButton(onClick = { vm.markAllNotificationsRead() }) {
+                    Text("Mark All Read")
+                }
+            }
+        }
+        state.pushStatus?.let { push ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    push.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
             }
         }
         LazyColumn(

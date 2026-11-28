@@ -24,6 +24,8 @@ fun JobsTab(
     onDownloadCompletionPdf: (jobId: String, includePhotos: Boolean) -> Unit,
     permissions: Set<String>,
     onDownloadInventoryPdf: (jobId: String) -> Unit = {},
+    onDownloadJobSheetPdf: (jobId: String) -> Unit = {},
+    currentStaffId: String? = null,
     canDispatch: Boolean = false,
     availableStaff: List<StaffMember> = emptyList(),
     availableVehicles: List<VehicleRecord> = emptyList(),
@@ -82,7 +84,11 @@ fun JobsTab(
                     },
                     onStopEvent = { stopId, event -> viewModel.recordStopEvent(openJob.id, stopId, event) },
                     onSaveStops = { viewModel.saveStops(openJob.id, it) },
-                onCancelBooking = { viewModel.cancelBooking(openJob.id, it) },
+                    onCancelBooking = { viewModel.cancelBooking(openJob.id, it) },
+                    onDownloadJobSheetPdf = { onDownloadJobSheetPdf(openJob.id) },
+                    currentStaffId = currentStaffId,
+                    onRespondAssignment = { decision, note -> viewModel.respondAssignment(openJob.id, decision, note) },
+                    onApproveAssignment = { staffId, assignee, decision -> viewModel.approveAssignment(openJob.id, staffId, assignee, decision) },
                     modifier = Modifier.fillMaxSize()
                 )
 

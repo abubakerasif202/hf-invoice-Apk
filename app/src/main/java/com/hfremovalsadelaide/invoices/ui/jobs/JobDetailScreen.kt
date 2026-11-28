@@ -94,6 +94,10 @@ fun JobDetailScreen(
     onStopEvent: (stopId: String, event: String) -> Unit = { _, _ -> },
     onSaveStops: (List<StopDraft>) -> Unit = {},
     onCancelBooking: (reason: String) -> Unit = {},
+    onDownloadJobSheetPdf: () -> Unit = {},
+    currentStaffId: String? = null,
+    onRespondAssignment: (decision: String, note: String) -> Unit = { _, _ -> },
+    onApproveAssignment: (staffId: String?, assignee: String, decision: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -172,8 +176,11 @@ fun JobDetailScreen(
                 onInvoice = onCreateInvoice
             )
 
-            // Operations tools strip (Inventory/QR, Condition/Photos, Crew Change, Dispatch)
+            // Operations tools strip (Job Sheet, Inventory/QR, Condition/Photos, Crew Change, Dispatch)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDownloadJobSheetPdf, enabled = !busy, modifier = Modifier.testTag("job_sheet_pdf_btn")) {
+                    Text("Job Sheet PDF")
+                }
                 if ("inventory.read" in permissions) {
                     OutlinedButton(onClick = onOpenInventory, modifier = Modifier.testTag("job_inventory_btn")) {
                         Text("Inventory & QR")
@@ -248,6 +255,52 @@ fun JobDetailScreen(
                 Row("Truck package", job.truck)
                 Row("Booked crew size", job.crewSize?.toString())
                 Row("Assigned", job.assignees.takeIf { it.isNotEmpty() }?.joinToString())
+                val details = job.assignmentDetails.orEmpty()
+                if (details.isNotEmpty()) {
+                    details.forEach { a ->
+                        val statusLabel = a.confirmationStatus.replace('_', ' ')
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "${a.assignee} (${a.role}) · $statusLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (a.workerResponseNote.isNotBlank()) {
+                                Text("Worker note: ${a.workerResponseNote}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (currentStaffId != null && a.staffId == currentStaffId && a.confirmationStatus in listOf("pending_acceptance", "worker_declined")) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onRespondAssignment("accept", "") },
+                                        enabled = !busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
+                                        modifier = Modifier.testTag("assignment_accept_btn")
+                                    ) { Text("Accept Assignment") }
+                                    OutlinedButton(
+                                        onClick = { onRespondAssignment("decline", "") },
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("assignment_decline_btn")
+                                    ) { Text("Decline") }
+                                }
+                            }
+                            if (canDispatch && a.confirmationStatus != "confirmed") {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onApproveAssignment(a.staffId, a.assignee, "confirm") },
+                                        enabled = !busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
+                                        modifier = Modifier.testTag("assignment_confirm_btn")
+                                    ) { Text("Confirm Assignment") }
+                                    OutlinedButton(
+                                        onClick = { onApproveAssignment(a.staffId, a.assignee, "reject") },
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("assignment_reject_btn")
+                                    ) { Text("Reject") }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (job.dispatchNotes.isNotBlank()) Row("Dispatch notes", job.dispatchNotes)
                 Row("Notes", job.notes)
                 Row("Calendar reference", job.reference)

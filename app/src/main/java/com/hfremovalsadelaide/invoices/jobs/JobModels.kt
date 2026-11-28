@@ -144,7 +144,16 @@ data class JobInventoryState(
     val packingRules: List<PackingRule>
 )
 
-data class JobAssignment(val staffId: String?, val assignee: String, val role: String)
+data class JobAssignment(
+    val staffId: String?,
+    val assignee: String,
+    val role: String,
+    val confirmationStatus: String = "confirmed",
+    val workerResponseNote: String = "",
+    val workerRespondedAt: String? = null,
+    val confirmedBy: String? = null,
+    val confirmedAt: String? = null
+)
 
 /** Set by dispatchers on the server (distinct from the app's derived needs-attention level). */
 enum class JobPriority(val server: String, val label: String, val rank: Int) {
@@ -305,6 +314,17 @@ interface JobsGateway {
         imageBase64: String,
         inventoryItemId: String? = null,
         idempotencyKey: String? = null
+    ): JobsResult<String> = JobsResult.Failure("Not supported")
+
+    suspend fun respondAssignment(id: String, decision: String, note: String = ""): JobsResult<String> =
+        JobsResult.Failure("Not supported")
+
+    suspend fun approveAssignment(
+        id: String,
+        staffId: String?,
+        assignee: String,
+        decision: String,
+        note: String = ""
     ): JobsResult<String> = JobsResult.Failure("Not supported")
 }
 
