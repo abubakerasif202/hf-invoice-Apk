@@ -1,20 +1,56 @@
 package com.hfremovalsadelaide.invoices.data
 
 import com.hfremovalsadelaide.invoices.R
+import com.hfremovalsadelaide.invoices.offline.CipherBox
+import com.hfremovalsadelaide.invoices.offline.EncryptedStore
+import com.hfremovalsadelaide.invoices.ui.invoices.PaymentIntent
+import com.hfremovalsadelaide.invoices.ui.invoices.PendingPaymentRequests
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.math.BigDecimal
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class InvoiceApiRepositoryTest {
+
+    @Test
+    fun paymentRetryPreservesUuidAcrossRecreationAndIsolatesAccounts() {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), object : CipherBox {
+            override fun encrypt(plainText: String): ByteArray = plainText.toByteArray()
+            override fun decrypt(cipherBlob: ByteArray): String = String(cipherBlob)
+        }).apply { clearAll() }
+        var account = "synthetic-user-a"
+        val payment = PaymentIntent("invoice", "25", "2026-11-28", "TEST-EFT", "")
+        val original = PendingPaymentRequests(store) { account }.idFor(payment)
+        val recreated = PendingPaymentRequests(store) { account }
+        assertEquals(original, recreated.idFor(payment))
+        assertEquals(original, UUID.fromString(original).toString())
+
+        account = "synthetic-user-b"
+        assertNotEquals(original, recreated.idFor(payment))
+        account = "synthetic-user-a"
+        assertEquals(original, recreated.idFor(payment))
+        assertNotEquals(original, recreated.idFor(payment.copy(amount = "50")))
+
+        val payload = InvoiceApiRepository.buildRecordPaymentPayload(
+            payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes, original
+        )
+        assertEquals("payment", payload.getString("action"))
+        assertEquals(original, payload.getJSONObject("data").getString("requestId"))
+        recreated.confirm(payment)
+        assertNotEquals(original, recreated.idFor(payment))
+    }
+
 
     @Test
     fun parsesInvoicesSnapshotSortedNewestFirst() {

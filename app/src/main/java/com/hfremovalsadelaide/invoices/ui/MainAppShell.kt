@@ -91,6 +91,7 @@ import com.hfremovalsadelaide.invoices.ui.invoices.InvoiceListScreen
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesEvent
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesLoadState
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesViewModel
+import com.hfremovalsadelaide.invoices.ui.invoices.PendingPaymentRequests
 import com.hfremovalsadelaide.invoices.ui.jobs.JobsTab
 import com.hfremovalsadelaide.invoices.ui.jobs.clearCameraCaptures
 import com.hfremovalsadelaide.invoices.ui.more.MoreRouterScreen
@@ -143,7 +144,7 @@ private fun NavLabel(text: String) {
 @Composable
 fun MainAppShell(
     workspaceViewModel: WorkspaceViewModel = viewModel(),
-    invoicesViewModel: InvoicesViewModel = viewModel(),
+    invoicesViewModel: InvoicesViewModel? = null,
     initialJobId: String? = null,
     onJobIntentConsumed: () -> Unit = {}
 ) {
@@ -153,6 +154,18 @@ fun MainAppShell(
     val networkMonitor = remember { NetworkMonitor(appContext) }
     val encryptedStore = remember { EncryptedStore(appContext) }
     val syncQueue = remember { OfflineSyncQueue.forApplication(appContext) }
+
+    val invoiceVm: InvoicesViewModel = invoicesViewModel ?: viewModel(
+        factory = viewModelFactory {
+            initializer {
+                InvoicesViewModel(
+                    pendingPayments = PendingPaymentRequests(encryptedStore) {
+                        AuthRepository.readCachedUser(encryptedStore)?.id
+                    }
+                )
+            }
+        }
+    )
 
     val jobsViewModel: JobsViewModel = viewModel(
         factory = viewModelFactory {
@@ -193,7 +206,7 @@ fun MainAppShell(
     val authRepository = remember {
         AuthRepository(encryptedStore, syncQueue) { departingAccount ->
             jobsViewModel.resetAccountState()
-            invoicesViewModel.resetAccountState()
+            invoiceVm.resetAccountState()
             workspaceViewModel.resetAccountState(departingAccount)
             clearCameraCaptures(appContext)
             OfflineSyncQueue.cancelSync(appContext)
@@ -217,7 +230,7 @@ fun MainAppShell(
     val platformState by platformViewModel.state.collectAsStateWithLifecycle()
     val jobsState by jobsViewModel.state.collectAsStateWithLifecycle()
     val workspaceState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
-    val invoicesState by invoicesViewModel.uiState.collectAsStateWithLifecycle()
+    val invoicesState by invoiceVm.uiState.collectAsStateWithLifecycle()
     val privacyModeEnabled by appSettings.privacyMode.collectAsStateWithLifecycle()
     val themeMode by appSettings.themeMode.collectAsStateWithLifecycle()
     val isConnected by networkMonitor.isConnected.collectAsStateWithLifecycle()
@@ -264,7 +277,7 @@ fun MainAppShell(
                 if (user.can("fleet.read")) platformViewModel.loadFleet()
             }
             AppDestination.INVOICES -> {
-                if (user.can("invoices.read")) invoicesViewModel.loadInvoices(isPullRefresh = false)
+                if (user.can("invoices.read")) invoiceVm.loadInvoices(isPullRefresh = false)
             }
             AppDestination.CUSTOMERS -> {
                 if (user.can("crm.read")) platformViewModel.loadCrm()
@@ -303,13 +316,13 @@ fun MainAppShell(
 
     LaunchedEffect(invoicesState.actionMessage) {
         invoicesState.actionMessage?.let {
-            invoicesViewModel.consumeActionMessage()
+            invoiceVm.consumeActionMessage()
             shellSnackbarHostState.showSnackbar(message = it, duration = SnackbarDuration.Short)
         }
     }
 
     LaunchedEffect(Unit) {
-        invoicesViewModel.events.collect { event ->
+        invoiceVm.events.collect { event ->
             when (event) {
                 is InvoicesEvent.InvoiceSaved -> {
                     webReloadSignal++
@@ -335,13 +348,13 @@ fun MainAppShell(
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()
-                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoicesViewModel.loadInvoices()
+                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoiceVm.loadInvoices()
                 }
             },
             onLoginAdmin = { pwd ->
                 platformViewModel.loginAdmin(pwd) {
                     jobsViewModel.load()
-                    invoicesViewModel.loadInvoices()
+                    invoiceVm.loadInvoices()
                 }
             },
             onAcceptInvite = { tok, pwd ->
@@ -447,25 +460,25 @@ fun MainAppShell(
                         CreateInvoiceScreen(
                             formState = invoicesState.form,
                             availableCustomers = invoicesState.availableCustomers,
-                            onSelectCustomer = invoicesViewModel::onSelectExistingCustomer,
-                            onCustomerNameChanged = invoicesViewModel::onCustomerNameChanged,
-                            onCustomerAddressChanged = invoicesViewModel::onCustomerAddressChanged,
-                            onServicesPerformedChanged = invoicesViewModel::onServicesPerformedChanged,
-                            onTotalAmountChanged = invoicesViewModel::onTotalAmountChanged,
-                            onIssueDateChanged = invoicesViewModel::onIssueDateChanged,
-                            onDueDateChanged = invoicesViewModel::onDueDateChanged,
-                            onIssueImmediatelyChanged = invoicesViewModel::onIssueImmediatelyChanged,
-                            onResetForm = invoicesViewModel::resetForm,
-                            onSubmit = invoicesViewModel::submitNewInvoice,
+                            onSelectCustomer = invoiceVm::onSelectExistingCustomer,
+                            onCustomerNameChanged = invoiceVm::onCustomerNameChanged,
+                            onCustomerAddressChanged = invoiceVm::onCustomerAddressChanged,
+                            onServicesPerformedChanged = invoiceVm::onServicesPerformedChanged,
+                            onTotalAmountChanged = invoiceVm::onTotalAmountChanged,
+                            onIssueDateChanged = invoiceVm::onIssueDateChanged,
+                            onDueDateChanged = invoiceVm::onDueDateChanged,
+                            onIssueImmediatelyChanged = invoiceVm::onIssueImmediatelyChanged,
+                            onResetForm = invoiceVm::resetForm,
+                            onSubmit = invoiceVm::submitNewInvoice,
                             onNavigateBack = { showCreateInvoice = false },
                             onGoToSignIn = { platformViewModel.openSignInSheet() },
                             availableRateCards = invoicesState.rateCards,
-                            onSegmentChanged = invoicesViewModel::onSegmentChanged,
-                            onRateCardSelected = invoicesViewModel::onRateCardSelected,
-                            onPickupChanged = invoicesViewModel::onPickupChanged,
-                            onDeliveryChanged = invoicesViewModel::onDeliveryChanged,
-                            onAddExtraItem = invoicesViewModel::addExtraItem,
-                            onRemoveExtraItem = invoicesViewModel::removeExtraItem,
+                            onSegmentChanged = invoiceVm::onSegmentChanged,
+                            onRateCardSelected = invoiceVm::onRateCardSelected,
+                            onPickupChanged = invoiceVm::onPickupChanged,
+                            onDeliveryChanged = invoiceVm::onDeliveryChanged,
+                            onAddExtraItem = invoiceVm::addExtraItem,
+                            onRemoveExtraItem = invoiceVm::removeExtraItem,
                             modifier = Modifier.fillMaxSize().zIndex(4f)
                         )
                     } else {
@@ -503,7 +516,7 @@ fun MainAppShell(
                                 },
                                 onNavigateNewInvoice = {
                                     if (invoicesState.loadState !is InvoicesLoadState.Loaded) {
-                                        invoicesViewModel.loadInvoices(isPullRefresh = false)
+                                        invoiceVm.loadInvoices(isPullRefresh = false)
                                     }
                                     showCreateInvoice = true
                                 },
@@ -568,9 +581,9 @@ fun MainAppShell(
                             AppDestination.INVOICES -> InvoiceListScreen(
                                 uiState = invoicesState,
                                 savedDocumentsCount = workspaceState.savedDocuments.size,
-                                onRefresh = { isPull -> invoicesViewModel.loadInvoices(isPullRefresh = isPull) },
-                                onSearchQueryChanged = invoicesViewModel::onSearchQueryChanged,
-                                onStatusFilterSelected = invoicesViewModel::onStatusFilterSelected,
+                                onRefresh = { isPull -> invoiceVm.loadInvoices(isPullRefresh = isPull) },
+                                onSearchQueryChanged = invoiceVm::onSearchQueryChanged,
+                                onStatusFilterSelected = invoiceVm::onStatusFilterSelected,
                                 onCreateInvoiceClick = { showCreateInvoice = true },
                                 onGoToSignInClick = { platformViewModel.openSignInSheet() },
                                 onDownloadPdfClick = { invoice ->
@@ -589,11 +602,12 @@ fun MainAppShell(
                                 },
                                 onSavedDocumentsClick = { workspaceViewModel.openSavedDocumentsSheet() },
                                 onNavigateBackToWorkspace = { currentDestination = AppDestination.DASHBOARD },
-                                onSelectInvoice = invoicesViewModel::selectInvoice,
-                                onRecordPayment = invoicesViewModel::recordPayment,
-                                onMarkPaid = invoicesViewModel::markPaid,
-                                onVoidInvoice = invoicesViewModel::voidInvoice,
-                                onDuplicateInvoice = invoicesViewModel::duplicateInvoice,
+                                onSelectInvoice = invoiceVm::selectInvoice,
+                                onRecordPayment = invoiceVm::recordPayment,
+                                onClearPaymentError = invoiceVm::clearPaymentError,
+                                onMarkPaid = invoiceVm::markPaid,
+                                onVoidInvoice = invoiceVm::voidInvoice,
+                                onDuplicateInvoice = invoiceVm::duplicateInvoice,
                                 canWriteInvoices = RoleUiPolicy.canWriteInvoices(platformState.user),
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -715,13 +729,13 @@ fun MainAppShell(
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()
-                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoicesViewModel.loadInvoices()
+                    if (RoleUiPolicy.canWriteInvoices(platformViewModel.state.value.user)) invoiceVm.loadInvoices()
                 }
             },
             onLoginAdmin = { pwd ->
                 platformViewModel.loginAdmin(pwd) {
                     jobsViewModel.load()
-                    invoicesViewModel.loadInvoices()
+                    invoiceVm.loadInvoices()
                 }
             },
             onAcceptInvite = { tok, pwd -> platformViewModel.acceptInvite(tok, pwd) { jobsViewModel.load() } },
