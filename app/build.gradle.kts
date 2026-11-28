@@ -36,8 +36,8 @@ android {
         applicationId = "com.hfremovalsadelaide.invoices"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "2.4.2"
+        versionCode = 9
+        versionName = "2.4.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
