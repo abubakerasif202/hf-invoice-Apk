@@ -215,7 +215,9 @@ data class Job(
     val milestones: JobMilestones? = null,
     val stops: List<JobStop> = emptyList(),
     /** Derived 13-step booking status from the server; absent for crew roles and older backends. */
-    val lifecycle: BookingLifecycle? = null
+    val lifecycle: BookingLifecycle? = null,
+    /** Opaque server-issued grant identity captured with offline operations. */
+    val assignmentEpoch: String? = null
 ) {
     val effectiveStart: Instant? get() = appScheduledStart ?: scheduledStart
     val effectiveEnd: Instant? get() = appScheduledEnd ?: scheduledEnd

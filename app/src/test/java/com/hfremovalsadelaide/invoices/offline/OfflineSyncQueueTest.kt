@@ -148,6 +148,25 @@ class OfflineSyncQueueTest {
         assertEquals("[]", store.readText("offline_queue_worker"))
     }
 
+    @Test
+    fun `the original assignment epoch survives persistence and is sent on replay`() = runTest {
+        val store = EncryptedStore(RuntimeEnvironment.getApplication(), xorCipher).apply { clearAll() }
+        val queue = OfflineSyncQueue(store)
+        queue.bindAccount("worker")
+        queue.enqueue(OfflineOpKind.JOB_TIME_ACTION, "job", "Start", JSONObject().put("action", "start"), assignmentEpoch = "grant-1")
+
+        var replayedEpoch: String? = null
+        val reloaded = OfflineSyncQueue(store) { body ->
+            val operation = body.getJSONArray("operations").getJSONObject(0)
+            replayedEpoch = operation.getString("assignmentEpoch")
+            ApiResult.Success(JSONObject().put("results", JSONArray()))
+        }
+        reloaded.bindAccount("worker")
+        assertEquals("grant-1", reloaded.operations.value.single().assignmentEpoch)
+        reloaded.flush()
+        assertEquals("grant-1", replayedEpoch)
+    }
+
     private fun assertNotNullId(k1: String, k2: String, payload: JSONObject?) {
         assertNotEquals(k1, k2)
         assertEquals(3, payload?.getJSONArray("operations")?.length())

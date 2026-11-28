@@ -40,7 +40,8 @@ data class QueuedOperation(
     val deviceRecordedAt: String,
     val expectedUpdatedAt: String? = null,
     val status: QueueOpStatus = QueueOpStatus.PENDING,
-    val error: String? = null
+    val error: String? = null,
+    val assignmentEpoch: String? = null
 )
 
 data class SyncFlushSummary(
@@ -88,7 +89,8 @@ class OfflineSyncQueue(
         payload: JSONObject,
         expectedUpdatedAt: String? = null,
         deviceRecordedAt: String = Instant.now().toString(),
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        assignmentEpoch: String? = null
     ): QueuedOperation {
         checkNotNull(ownerId) { "Sign in before queueing an offline update." }
         val op = QueuedOperation(
@@ -98,7 +100,8 @@ class OfflineSyncQueue(
             label = label,
             payload = payload,
             deviceRecordedAt = deviceRecordedAt,
-            expectedUpdatedAt = expectedUpdatedAt
+            expectedUpdatedAt = expectedUpdatedAt,
+            assignmentEpoch = assignmentEpoch
         )
         val next = _operations.value + op
         save(next)
@@ -133,6 +136,7 @@ class OfflineSyncQueue(
             obj.put("deviceRecordedAt", op.deviceRecordedAt)
             obj.put("kind", op.kind.serverKind)
             obj.put("jobId", op.jobId)
+            obj.put("assignmentEpoch", op.assignmentEpoch)
             if (op.expectedUpdatedAt != null && op.kind == OfflineOpKind.JOB_TIME_ACTION) {
                 obj.put("expectedUpdatedAt", op.expectedUpdatedAt)
             }
@@ -194,6 +198,7 @@ class OfflineSyncQueue(
                     .put("payload", op.payload)
                     .put("deviceRecordedAt", op.deviceRecordedAt)
                     .put("expectedUpdatedAt", op.expectedUpdatedAt ?: JSONObject.NULL)
+                    .put("assignmentEpoch", op.assignmentEpoch ?: JSONObject.NULL)
                     .put("status", op.status.name)
                     .put("error", op.error ?: JSONObject.NULL)
             )
@@ -216,7 +221,8 @@ class OfflineSyncQueue(
                     deviceRecordedAt = o.getString("deviceRecordedAt"),
                     expectedUpdatedAt = o.optString("expectedUpdatedAt", "").takeIf { it.isNotBlank() && it != "null" },
                     status = runCatching { QueueOpStatus.valueOf(o.optString("status")) }.getOrDefault(QueueOpStatus.PENDING),
-                    error = o.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                    error = o.optString("error", "").takeIf { it.isNotBlank() && it != "null" },
+                    assignmentEpoch = if (o.isNull("assignmentEpoch")) null else o.getString("assignmentEpoch")
                 )
             }
         }.getOrDefault(emptyList())

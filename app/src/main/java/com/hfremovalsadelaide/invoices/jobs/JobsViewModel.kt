@@ -220,7 +220,8 @@ class JobsViewModel(
             jobId = jobId,
             label = "${job?.title?.take(28).orEmpty().ifBlank { "Job" }} · $action",
             payload = JSONObject().put("action", action),
-            expectedUpdatedAt = job?.updatedAt
+            expectedUpdatedAt = job?.updatedAt,
+            assignmentEpoch = job?.assignmentEpoch
         )
         scheduleOfflineSync()
         val nextState = when (action) {
@@ -274,7 +275,8 @@ class JobsViewModel(
             kind = OfflineOpKind.STOP_EVENT,
             jobId = job.id,
             label = "${job.title.take(28).ifBlank { "Job" }} · stop $event",
-            payload = JSONObject().put("stopId", stopId).put("event", event)
+            payload = JSONObject().put("stopId", stopId).put("event", event),
+            assignmentEpoch = job.assignmentEpoch
         )
         scheduleOfflineSync()
         val now = Instant.now()
@@ -444,16 +446,20 @@ class JobsViewModel(
         }
     }
 
+    private fun assignmentEpoch(jobId: String): String? =
+        _state.value.snapshot?.jobs?.firstOrNull { it.id == jobId }?.assignmentEpoch
+
     fun scanBarcode(jobId: String, barcode: String, status: InventoryStatus, note: String = "") {
         val code = barcode.trim()
         if (code.length < 2) return say("Enter or scan a valid barcode / QR code.")
         guarded {
+            val epoch = assignmentEpoch(jobId)
             val payload = JSONObject()
                 .put("barcode", code)
                 .put("status", status.serverKey)
                 .put("exceptionNote", note.trim())
             if (!isNetworkAvailable() && syncQueue != null) {
-                syncQueue.enqueue(OfflineOpKind.INVENTORY_SCAN, jobId, "Scan $code -> ${status.label}", payload)
+                syncQueue.enqueue(OfflineOpKind.INVENTORY_SCAN, jobId, "Scan $code -> ${status.label}", payload, assignmentEpoch = epoch)
                 scheduleOfflineSync()
                 say("Scan saved offline. Will sync when online.")
                 return@guarded
@@ -465,7 +471,7 @@ class JobsViewModel(
                 }
                 is JobsResult.Failure -> {
                     if (syncQueue != null && isConnectionError(r.message)) {
-                        syncQueue.enqueue(OfflineOpKind.INVENTORY_SCAN, jobId, "Scan $code -> ${status.label}", payload)
+                        syncQueue.enqueue(OfflineOpKind.INVENTORY_SCAN, jobId, "Scan $code -> ${status.label}", payload, assignmentEpoch = epoch)
                         scheduleOfflineSync()
                         say("Scan saved offline. Will sync when online.")
                     } else {
@@ -478,6 +484,7 @@ class JobsViewModel(
     }
 
     fun saveConditionReport(jobId: String, report: ConditionReportItem) = guarded {
+        val epoch = assignmentEpoch(jobId)
         val payload = JSONObject()
             .put("phase", report.phase)
             .put("accessConditions", report.accessConditions)
@@ -489,7 +496,7 @@ class JobsViewModel(
             .put("acknowledgmentName", report.acknowledgmentName)
             .put("notes", report.notes)
         if (!isNetworkAvailable() && syncQueue != null) {
-            syncQueue.enqueue(OfflineOpKind.CONDITION_REPORT, jobId, "${report.phase} condition report", payload)
+            syncQueue.enqueue(OfflineOpKind.CONDITION_REPORT, jobId, "${report.phase} condition report", payload, assignmentEpoch = epoch)
             scheduleOfflineSync()
             say("Condition report saved offline. Will sync automatically.")
             return@guarded
@@ -501,7 +508,7 @@ class JobsViewModel(
             }
             is JobsResult.Failure -> {
                 if (syncQueue != null && isConnectionError(r.message)) {
-                    syncQueue.enqueue(OfflineOpKind.CONDITION_REPORT, jobId, "${report.phase} condition report", payload)
+                    syncQueue.enqueue(OfflineOpKind.CONDITION_REPORT, jobId, "${report.phase} condition report", payload, assignmentEpoch = epoch)
                     scheduleOfflineSync()
                     say("Condition report saved offline. Will sync automatically.")
                 } else {
@@ -514,13 +521,14 @@ class JobsViewModel(
 
     fun uploadPhoto(jobId: String, phase: String, caption: String, imageBase64: String, inventoryItemId: String? = null) = guarded {
         val idempotencyKey = UUID.randomUUID().toString()
+        val epoch = assignmentEpoch(jobId)
         val payload = JSONObject()
             .put("phase", phase)
             .put("inventoryItemId", inventoryItemId ?: JSONObject.NULL)
             .put("caption", caption.trim())
             .put("imageBase64", imageBase64)
         if (!isNetworkAvailable() && syncQueue != null) {
-            syncQueue.enqueue(OfflineOpKind.JOB_PHOTO, jobId, "Photo ($phase)", payload, idempotencyKey = idempotencyKey)
+            syncQueue.enqueue(OfflineOpKind.JOB_PHOTO, jobId, "Photo ($phase)", payload, idempotencyKey = idempotencyKey, assignmentEpoch = epoch)
             scheduleOfflineSync()
             say("Photo queued offline. Will upload when connected.")
             return@guarded
@@ -532,7 +540,7 @@ class JobsViewModel(
             }
             is JobsResult.Failure -> {
                 if (syncQueue != null && isConnectionError(r.message)) {
-                    syncQueue.enqueue(OfflineOpKind.JOB_PHOTO, jobId, "Photo ($phase)", payload, idempotencyKey = idempotencyKey)
+                    syncQueue.enqueue(OfflineOpKind.JOB_PHOTO, jobId, "Photo ($phase)", payload, idempotencyKey = idempotencyKey, assignmentEpoch = epoch)
                     scheduleOfflineSync()
                     say("Photo queued offline. Will upload when connected.")
                 } else {
