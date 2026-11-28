@@ -61,14 +61,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            // One persistent key for every build (local and CI) so updates always install over the
-            // existing app. When no signing details are provided, Android's default debug key is used,
-            // which on a developer machine is the same key that was stored as the CI secret.
-            if (releaseSigning != null) {
-                signingConfig = signingConfigs.getByName("release")
-            }
-        }
         // QA copy of the debug app with its OWN package name (...invoices.qa). Instrumented tests target this copy,
         // so installing, running or uninstalling them can never touch the real app or its data.
         create("qa") {
