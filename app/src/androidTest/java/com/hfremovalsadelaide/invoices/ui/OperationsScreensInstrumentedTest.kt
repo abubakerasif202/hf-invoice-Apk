@@ -451,7 +451,7 @@ class OperationsScreensInstrumentedTest {
 
     @Test
     fun calendarReconciliationShowsFuzzyReviewSuggestionAndActions() {
-        val state = PlatformUiState(
+        var state by mutableStateOf(PlatformUiState(
             checkingSession = false,
             user = user("calendar.sync", "jobs.assign"),
             calendarRecon = CalendarReconSnapshot(
@@ -464,7 +464,7 @@ class OperationsScreensInstrumentedTest {
                         jobId = "job-1",
                         quoteId = "quote-1",
                         googleEventId = "ev-qa-1",
-                        evidenceJson = "{\"source\":\"calendar\"}",
+                        evidenceJson = "{\"preferredDate\":\"2026-12-03\"}",
                         reviewStatus = "pending",
                         resolutionNote = "",
                         reviewVersion = "1".repeat(64),
@@ -474,13 +474,17 @@ class OperationsScreensInstrumentedTest {
                 liveChecked = true,
                 liveError = null
             )
-        )
+        ))
         val vm = offlineViewModel()
         captureVariants("v26_calendar_recon") { CalendarReconciliationScreen(state, vm, onOpenJob = {}) }
         rule.onNodeWithText("Fuzzy Review Suggestion (Unconfirmed)").assertIsDisplayed()
+        rule.onNodeWithText("2026-12-03", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Approve finding").assertIsEnabled()
         rule.onNodeWithText("Approve and link quote").assertIsEnabled()
         rule.onNodeWithText("Dismiss").assertIsEnabled()
+        rule.runOnIdle { state = state.copy(user = user("calendar.sync", role = UserRole.DISPATCHER)) }
+        rule.onNodeWithText("Approve finding").assertIsEnabled()
+        rule.onNodeWithText("Approve and link quote").assertDoesNotExist()
     }
 
     @Test

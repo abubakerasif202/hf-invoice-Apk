@@ -95,6 +95,30 @@ class JobsLogicTest {
     }
 
     @Test
+    fun `dispatch overrides move reminder windows and invalidate queued keys`() {
+        val now = Instant.parse("2026-11-23T10:00:00Z")
+        val original = job()
+        val moved = original.copy(
+            appScheduledStart = Instant.parse("2026-11-25T23:30:00Z"),
+            appScheduledEnd = Instant.parse("2026-11-27T02:30:00Z")
+        )
+        val oldPlan = ReminderPlanner.plan(listOf(original), allOn, now)
+        val newPlan = ReminderPlanner.plan(listOf(moved), allOn, now)
+        assertEquals(moved.appScheduledStart, newPlan.single { it.category == NotificationCategory.SCHEDULED_START }.at)
+        assertEquals("Starts in 1 hour (10:00 AM)", ReminderText.body(NotificationCategory.UPCOMING_1H, moved))
+        val changes = ChangeDetector.diff(mapOf(original.id to JobFingerprint.of(original)), listOf(moved))
+        assertEquals(listOf(NotificationCategory.RESCHEDULED_OR_CANCELLED), changes.map { it.category })
+        assertTrue(oldPlan.none { ReminderPlanner.keyFor(moved, it.category) == it.key })
+
+        val running = moved.copy(state = JobState.IN_PROGRESS)
+        val extended = running.copy(appScheduledEnd = running.appScheduledEnd?.plusSeconds(3600))
+        val oldLate = ReminderPlanner.plan(listOf(running), allOn, now).single()
+        val newLate = ReminderPlanner.plan(listOf(extended), allOn, now).single()
+        assertEquals(extended.appScheduledEnd, newLate.at)
+        assertFalse(oldLate.key == newLate.key)
+    }
+
+    @Test
     fun `change detector reports reschedule, cancellation, completion, sign-off pending and assignment changes once`() {
         val old = mapOf("j" to JobFingerprint.of(job()))
         assertTrue(ChangeDetector.diff(old, listOf(job())).isEmpty())
