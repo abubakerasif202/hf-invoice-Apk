@@ -118,5 +118,18 @@ sealed interface InvoiceRepositoryResult<out T> {
     data class Success<T>(val data: T) : InvoiceRepositoryResult<T>
     data object AuthRequired : InvoiceRepositoryResult<Nothing>
     data object NetworkError : InvoiceRepositoryResult<Nothing>
-    data class ServerError(val message: String?) : InvoiceRepositoryResult<Nothing>
+    /** [code] is the server's machine-readable error code, when the error body carries one. */
+    data class ServerError(val message: String?, val code: String? = null) : InvoiceRepositoryResult<Nothing> {
+        val requiresIdenticalPaymentReview: Boolean
+            get() = code == com.hfremovalsadelaide.invoices.network.IDENTICAL_PAYMENT_REVIEW_CODE
+    }
+}
+
+/** Staff confirmation that a payment identical to a recorded one is genuinely separate. */
+object IdenticalPayment {
+    const val MIN_REASON = 8
+    const val MAX_REASON = 500
+
+    /** The trimmed reason the server accepts (8-500 characters), or null when it is too short. */
+    fun normaliseReason(raw: String): String? = raw.trim().take(MAX_REASON).takeIf { it.length >= MIN_REASON }
 }

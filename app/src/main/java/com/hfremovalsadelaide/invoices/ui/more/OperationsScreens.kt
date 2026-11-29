@@ -69,6 +69,7 @@ import com.hfremovalsadelaide.invoices.ui.PlatformViewModel
 import com.hfremovalsadelaide.invoices.ui.components.EmptyStateCard
 import com.hfremovalsadelaide.invoices.ui.components.HfSectionCard
 import com.hfremovalsadelaide.invoices.ui.components.StatusBadge
+import com.hfremovalsadelaide.invoices.ui.invoices.IdenticalPaymentReviewDialog
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import java.time.LocalDate
@@ -791,6 +792,18 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
                 matchEntryId = null
                 vm.matchBankEntryToInvoice(matchEntry.id, it.id)
             }
+        )
+    }
+
+    state.bankMatchReview?.takeIf { canWrite }?.let { review ->
+        val invoiceNumber = rec?.openInvoices?.firstOrNull { it.id == review.invoiceId }?.number
+        IdenticalPaymentReviewDialog(
+            title = "Match receipt" + (invoiceNumber?.let { " to $it" } ?: ""),
+            message = review.message,
+            busy = state.bankMatchBusy,
+            error = review.error,
+            onConfirm = vm::confirmBankMatchSeparatePayment,
+            onCancel = vm::cancelBankMatchReview
         )
     }
 

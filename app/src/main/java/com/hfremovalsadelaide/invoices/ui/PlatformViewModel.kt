@@ -6,6 +6,7 @@ import com.hfremovalsadelaide.invoices.auth.AuthRepository
 import com.hfremovalsadelaide.invoices.auth.SessionUser
 import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.data.AnalyticsSnapshot
+import com.hfremovalsadelaide.invoices.data.IdenticalPayment
 import com.hfremovalsadelaide.invoices.data.AssistantBriefingRecord
 import com.hfremovalsadelaide.invoices.data.AvailabilityEntryRecord
 import com.hfremovalsadelaide.invoices.data.CrmSnapshot
@@ -116,6 +117,8 @@ data class PlatformUiState(
     val enquiryConversation: EnquiryConversationRecord? = null,
     val assistant: AssistantBriefingRecord? = null,
     val reconciliation: ReconciliationOverviewRecord? = null,
+    val bankMatchReview: BankMatchReview? = null,
+    val bankMatchBusy: Boolean = false,
     val documents: List<DocumentCenterEntryRecord> = emptyList(),
     val loadingModule: Boolean = false,
     val lastInviteOrResetToken: String? = null,
@@ -131,6 +134,41 @@ data class PlatformUiState(
 
     val conflictOfflineCount: Int
         get() = queuedOps.count { it.status != com.hfremovalsadelaide.invoices.offline.QueueOpStatus.PENDING }
+}
+
+/** A bank receipt the server refused as identical to a recorded payment; staff confirm it with a reason. */
+data class BankMatchReview(
+    val entryId: String,
+    val invoiceId: String,
+    val message: String,
+    val error: String? = null
+)
+
+internal fun mutationFailureMessage(res: ApiResult<*>): String = when (res) {
+    ApiResult.AuthRequired -> "Sign in required."
+    is ApiResult.Forbidden -> res.message
+    is ApiResult.NetworkError -> res.message
+    is ApiResult.ServerError -> res.message
+    is ApiResult.Success -> ""
+}
+
+/** Applies a match_invoice response: success clears any review, the identical-payment 409 opens one. */
+internal fun PlatformUiState.withBankMatchResult(entryId: String, invoiceId: String, res: ApiResult<*>): PlatformUiState {
+    val review = bankMatchReview
+    return when {
+        res is ApiResult.Success -> copy(bankMatchBusy = false, bankMatchReview = null, feedbackMessage = "Invoice payment reconciled")
+        res is ApiResult.ServerError && res.requiresIdenticalPaymentReview() ->
+            copy(bankMatchBusy = false, bankMatchReview = BankMatchReview(entryId, invoiceId, res.message))
+        review != null && res !is ApiResult.AuthRequired ->
+            copy(bankMatchBusy = false, bankMatchReview = review.copy(error = mutationFailureMessage(res)))
+        else -> copy(
+            bankMatchBusy = false,
+            bankMatchReview = null,
+            loadingModule = false,
+            authRequired = res is ApiResult.AuthRequired || authRequired,
+            feedbackMessage = mutationFailureMessage(res)
+        )
+    }
 }
 
 class PlatformViewModel(
@@ -1180,14 +1218,29 @@ class PlatformViewModel(
             }
         }
 
-    fun matchBankEntryToInvoice(entryId: String, invoiceId: String) = accountScope.launch {
-        when (val res = OperationsRepository.matchBankEntryToInvoice(entryId, invoiceId)) {
-            is ApiResult.Success -> {
-                _state.update { it.copy(feedbackMessage = "Invoice payment reconciled") }
+    fun matchBankEntryToInvoice(entryId: String, invoiceId: String) = submitBankMatch(entryId, invoiceId, null)
+
+    /** Resends the reviewed match with the staff reason; ignored unless the trimmed reason has 8-500 characters. */
+    fun confirmBankMatchSeparatePayment(reason: String) {
+        val review = _state.value.bankMatchReview ?: return
+        val normalised = IdenticalPayment.normaliseReason(reason) ?: return
+        submitBankMatch(review.entryId, review.invoiceId, normalised)
+    }
+
+    fun cancelBankMatchReview() {
+        _state.update { it.copy(bankMatchReview = null) }
+    }
+
+    private fun submitBankMatch(entryId: String, invoiceId: String, identicalPaymentReason: String?) {
+        if (_state.value.bankMatchBusy) return
+        _state.update { it.copy(bankMatchBusy = true, bankMatchReview = it.bankMatchReview?.copy(error = null)) }
+        accountScope.launch {
+            val res = OperationsRepository.matchBankEntryToInvoice(entryId, invoiceId, identicalPaymentReason)
+            _state.update { it.withBankMatchResult(entryId, invoiceId, res) }
+            if (res is ApiResult.Success) {
                 loadReconciliation()
                 loadAnalytics()
             }
-            else -> handleMutationFailure(res)
         }
     }
 
@@ -1262,13 +1315,7 @@ class PlatformViewModel(
     }
 
     private fun handleMutationFailure(res: ApiResult<*>) {
-        val msg = when (res) {
-            ApiResult.AuthRequired -> "Sign in required."
-            is ApiResult.Forbidden -> res.message
-            is ApiResult.NetworkError -> res.message
-            is ApiResult.ServerError -> res.message
-            is ApiResult.Success -> ""
-        }
+        val msg = mutationFailureMessage(res)
         _state.update {
             it.copy(
                 loadingModule = false,

@@ -126,6 +126,8 @@ fun InvoiceListScreen(
     onRecordPayment: (invoiceId: String, amount: String, date: String, reference: String, notes: String) -> Unit = { _, _, _, _, _ -> },
     onClearPaymentError: () -> Unit = {},
     onMarkPaid: (invoiceId: String, date: String, reference: String) -> Unit = { _, _, _ -> },
+    onConfirmIdenticalPayment: (reason: String) -> Unit = {},
+    onCancelIdenticalPaymentReview: () -> Unit = {},
     onVoidInvoice: (invoiceId: String) -> Unit = {},
     onDuplicateInvoice: (invoiceId: String) -> Unit = {},
     canWriteInvoices: Boolean = true,
@@ -288,6 +290,9 @@ fun InvoiceListScreen(
             invoice = inv,
             busy = uiState.actionBusy,
             paymentError = uiState.paymentError,
+            identicalPaymentReview = uiState.identicalPaymentReview?.takeIf { it.invoiceId == inv.id },
+            onConfirmIdenticalPayment = onConfirmIdenticalPayment,
+            onCancelIdenticalPaymentReview = onCancelIdenticalPaymentReview,
             onClearPaymentError = onClearPaymentError,
             canWrite = canWriteInvoices,
             onDownloadPdf = { onDownloadPdfClick(inv) },
@@ -307,6 +312,9 @@ private fun InvoiceDetailSheet(
     invoice: InvoiceSummary,
     busy: Boolean,
     paymentError: String?,
+    identicalPaymentReview: IdenticalPaymentReview?,
+    onConfirmIdenticalPayment: (String) -> Unit,
+    onCancelIdenticalPaymentReview: () -> Unit,
     onClearPaymentError: () -> Unit,
     canWrite: Boolean,
     onDownloadPdf: () -> Unit,
@@ -405,24 +413,62 @@ private fun InvoiceDetailSheet(
         var date by remember { mutableStateOf(todayStr) }
         var reference by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
+        val review = identicalPaymentReview?.takeIf { it.kind == IdenticalPaymentKind.RECORD_PAYMENT }
+        var reason by remember(review) { mutableStateOf("") }
+        // While a review is open the details are locked: the confirmation resends exactly what the server refused.
+        val editable = !busy && review == null
         AlertDialog(
-            onDismissRequest = { if (!busy) showPaymentDialog = false },
+            onDismissRequest = {
+                if (!busy) {
+                    if (review != null) onCancelIdenticalPaymentReview()
+                    showPaymentDialog = false
+                }
+            },
             title = { Text("Record Payment (${invoice.number})") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(amount, { amount = it }, enabled = !busy, label = { Text("Amount AUD") }, singleLine = true)
-                    OutlinedTextField(date, { date = it }, enabled = !busy, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
-                    OutlinedTextField(reference, { reference = it }, enabled = !busy, label = { Text("Reference / EFT") }, singleLine = true)
-                    OutlinedTextField(notes, { notes = it }, enabled = !busy, label = { Text("Notes") })
-                    paymentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Column(
+                    Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(amount, { amount = it }, enabled = editable, label = { Text("Amount AUD") }, singleLine = true)
+                    OutlinedTextField(date, { date = it }, enabled = editable, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
+                    OutlinedTextField(reference, { reference = it }, enabled = editable, label = { Text("Reference / EFT") }, singleLine = true)
+                    OutlinedTextField(notes, { notes = it }, enabled = editable, label = { Text("Notes") })
+                    if (review != null) {
+                        IdenticalPaymentReviewSection(review.message, reason, { reason = it }, enabled = !busy, error = paymentError)
+                    } else {
+                        paymentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = { onRecordPayment(amount, date, reference, notes) }, enabled = !busy && amount.isNotBlank()) {
-                    Text("Save Payment")
+                if (review != null) {
+                    IdenticalPaymentConfirmButton(reason, busy, onConfirmIdenticalPayment)
+                } else {
+                    Button(onClick = { onRecordPayment(amount, date, reference, notes) }, enabled = !busy && amount.isNotBlank()) {
+                        Text("Save Payment")
+                    }
                 }
             },
-            dismissButton = { TextButton(onClick = { showPaymentDialog = false }, enabled = !busy) { Text("Cancel") } }
+            dismissButton = {
+                if (review != null) {
+                    // Cancels only the confirmation; the details become editable again.
+                    TextButton(onClick = onCancelIdenticalPaymentReview, enabled = !busy) { Text("Cancel") }
+                } else {
+                    TextButton(onClick = { showPaymentDialog = false }, enabled = !busy) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    identicalPaymentReview?.takeIf { it.kind == IdenticalPaymentKind.MARK_PAID }?.let { review ->
+        IdenticalPaymentReviewDialog(
+            title = "Mark Paid (${invoice.number})",
+            message = review.message,
+            busy = busy,
+            error = paymentError,
+            onConfirm = onConfirmIdenticalPayment,
+            onCancel = onCancelIdenticalPaymentReview
         )
     }
 

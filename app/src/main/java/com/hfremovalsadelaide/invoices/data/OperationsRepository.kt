@@ -625,9 +625,20 @@ object OperationsRepository {
             .put("notes", notes)
     ) { JSONObject(it).getString("id") }
 
-    suspend fun matchBankEntryToInvoice(entryId: String, invoiceId: String): ApiResult<Boolean> = ApiClient.post(
+    /** [identicalPaymentReason] confirms a receipt identical to an existing payment (top-level field). */
+    internal fun buildMatchInvoicePayload(entryId: String, invoiceId: String, identicalPaymentReason: String? = null): JSONObject =
+        JSONObject().put("action", "match_invoice").put("entryId", entryId).put("invoiceId", invoiceId).apply {
+            val reason = identicalPaymentReason?.trim().orEmpty()
+            if (reason.isNotEmpty()) put("identicalPaymentReason", reason)
+        }
+
+    suspend fun matchBankEntryToInvoice(
+        entryId: String,
+        invoiceId: String,
+        identicalPaymentReason: String? = null
+    ): ApiResult<Boolean> = ApiClient.post(
         "/api/reconciliation",
-        JSONObject().put("action", "match_invoice").put("entryId", entryId).put("invoiceId", invoiceId)
+        buildMatchInvoicePayload(entryId, invoiceId, identicalPaymentReason)
     ) { true }
 
     suspend fun matchBankEntryToStatement(entryId: String, statementId: String, reference: String): ApiResult<Boolean> = ApiClient.post(

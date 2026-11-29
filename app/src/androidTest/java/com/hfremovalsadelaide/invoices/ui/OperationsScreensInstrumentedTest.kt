@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -51,6 +53,8 @@ import com.hfremovalsadelaide.invoices.network.ApiResult
 import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import com.hfremovalsadelaide.invoices.settings.ThemeMode
+import com.hfremovalsadelaide.invoices.ui.invoices.IDENTICAL_PAYMENT_CONFIRM_LABEL
+import com.hfremovalsadelaide.invoices.ui.invoices.IdenticalPaymentReviewDialog
 import com.hfremovalsadelaide.invoices.ui.more.AssistantBriefingScreen
 import com.hfremovalsadelaide.invoices.ui.more.DocumentCenterScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryInboxScreen
@@ -225,6 +229,35 @@ class OperationsScreensInstrumentedTest {
         assertEquals(emptyList<String>(), choices)
         rule.onNodeWithText("Confirm Match").performClick()
         assertEquals(listOf("second"), choices)
+    }
+
+    @Test
+    fun identicalPaymentReviewRequiresAReasonBeforeConfirming() {
+        val confirmed = mutableListOf<String>()
+        var cancelled = 0
+        val message = "A payment with this date, amount and reference is already recorded. (synthetic)"
+        // A dialog adds a second compose root, so this renders directly instead of through captureVariants.
+        rule.setContent {
+            HFRemovalsTheme {
+                IdenticalPaymentReviewDialog(
+                    title = "Match receipt to INV-TEST-1",
+                    message = message,
+                    busy = false,
+                    error = null,
+                    onConfirm = { confirmed += it },
+                    onCancel = { cancelled++ }
+                )
+            }
+        }
+        rule.onNodeWithText(message).assertIsDisplayed()
+        rule.onNodeWithText(IDENTICAL_PAYMENT_CONFIRM_LABEL).assertIsNotEnabled()
+        rule.onNodeWithTag("identical_payment_reason").performTextInput("short")
+        rule.onNodeWithText(IDENTICAL_PAYMENT_CONFIRM_LABEL).assertIsNotEnabled()
+        rule.onNodeWithTag("identical_payment_reason").performTextInput(" but now a real reason")
+        rule.onNodeWithText(IDENTICAL_PAYMENT_CONFIRM_LABEL).assertIsEnabled().performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf("short but now a real reason"), confirmed)
+        assertEquals(1, cancelled)
     }
 
     @Test

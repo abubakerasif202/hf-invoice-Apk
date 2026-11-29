@@ -650,6 +650,8 @@ fun MainAppShell(
                                 onNavigateBackToWorkspace = { currentDestination = AppDestination.DASHBOARD },
                                 onSelectInvoice = invoiceVm::selectInvoice,
                                 onRecordPayment = invoiceVm::recordPayment,
+                                onConfirmIdenticalPayment = invoiceVm::confirmIdenticalPayment,
+                                onCancelIdenticalPaymentReview = invoiceVm::cancelIdenticalPaymentReview,
                                 onClearPaymentError = invoiceVm::clearPaymentError,
                                 onMarkPaid = invoiceVm::markPaid,
                                 onVoidInvoice = invoiceVm::voidInvoice,
