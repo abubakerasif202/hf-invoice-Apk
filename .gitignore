@@ -16,3 +16,13 @@ keystore.properties
 /* cred.env
 
 .kotlin/
+
+# Local credentials (v2.4.3 advisory A6): never stage secrets under any file name.
+*.env
+!.env.example
+*cred*.env
+*credential*.json
+client_secret*.json
+*service-account*.json
+*.p12
+*.pem
