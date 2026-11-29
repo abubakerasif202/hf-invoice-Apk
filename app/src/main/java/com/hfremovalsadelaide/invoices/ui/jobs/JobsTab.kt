@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.hfremovalsadelaide.invoices.data.AllocationRecommendationsRecord
+import com.hfremovalsadelaide.invoices.data.DispatchBoardSnapshot
 import com.hfremovalsadelaide.invoices.data.StaffMember
 import com.hfremovalsadelaide.invoices.data.VehicleRecord
 import com.hfremovalsadelaide.invoices.jobs.JobsUiState
@@ -29,6 +31,9 @@ fun JobsTab(
     canDispatch: Boolean = false,
     availableStaff: List<StaffMember> = emptyList(),
     availableVehicles: List<VehicleRecord> = emptyList(),
+    dispatchBoard: DispatchBoardSnapshot? = null,
+    allocationRecs: AllocationRecommendationsRecord? = null,
+    onRequestRecommendations: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val jobs = state.snapshot?.jobs.orEmpty()
@@ -123,6 +128,8 @@ fun JobsTab(
                         staff = availableStaff,
                         vehicles = availableVehicles,
                         otherJobs = state.snapshot?.jobs.orEmpty(),
+                        recommendations = allocationRecs?.takeIf { it.jobId == openJob.id },
+                        onRequestRecommendations = { onRequestRecommendations(openJob.id) },
                         onDismiss = { showAssignDialog = false },
                         onSave = { assignments, vehicleId, truck, travel, dispatch ->
                             showAssignDialog = false
@@ -162,6 +169,9 @@ fun JobsTab(
                 onRescheduleJob = viewModel::rescheduleJob,
                 onDispatchFilterChanged = viewModel::setDispatchFilter,
                 onSetPriority = viewModel::setPriority,
+                dispatchBoard = dispatchBoard,
+                allocationRecs = allocationRecs,
+                onRequestRecommendations = onRequestRecommendations,
                 modifier = Modifier.fillMaxSize()
             )
         }

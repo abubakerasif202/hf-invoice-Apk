@@ -6,6 +6,7 @@ import org.json.JSONObject
 data class ScheduleConflictInfo(
     val kind: String,
     val subject: String,
+    val severity: String = "hard",
     val otherJobId: String? = null,
     val otherJobTitle: String? = null,
     val from: String? = null,
@@ -45,6 +46,7 @@ fun parseScheduleConflicts(body: String): List<ScheduleConflictInfo> = runCatchi
         ScheduleConflictInfo(
             kind = c.optString("kind"),
             subject = c.optString("subject"),
+            severity = c.optString("severity", "hard").ifBlank { "hard" },
             otherJobId = text("otherJobId"),
             otherJobTitle = text("otherJobTitle"),
             from = text("from"),
@@ -55,7 +57,8 @@ fun parseScheduleConflicts(body: String): List<ScheduleConflictInfo> = runCatchi
 }.getOrDefault(emptyList())
 
 fun describeConflict(c: ScheduleConflictInfo): String = when (c.kind) {
-    "crew", "vehicle" -> "${c.subject} is already on \"${c.otherJobTitle ?: "another job"}\" at the same time."
+    "crew", "vehicle", "subcontractor" -> c.reason ?: "${c.subject} is already on \"${c.otherJobTitle ?: "another job"}\" at the same time."
     "staff_unavailable", "vehicle_unavailable" -> "${c.subject} is unavailable: ${c.reason ?: "${c.from.orEmpty()} to ${c.to.orEmpty()}"}"
+    "expired_compliance", "cancelled_booking", "turnaround", "unconfirmed_offer", "expiring_compliance" -> c.reason ?: c.subject
     else -> c.reason ?: c.subject
 }

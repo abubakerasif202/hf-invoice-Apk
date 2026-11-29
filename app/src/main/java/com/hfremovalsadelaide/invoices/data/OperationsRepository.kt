@@ -243,6 +243,154 @@ data class PortalLinkRecord(
     val lastAccessedAt: String?
 )
 
+data class DispatchAlertRecord(
+    val subjectKind: String,
+    val subjectName: String,
+    val severity: String,
+    val message: String
+)
+
+data class DispatchBoardCounts(
+    val todayJobs: Int = 0,
+    val tomorrowJobs: Int = 0,
+    val weeklyJobs: Int = 0,
+    val monthlyJobs: Int = 0,
+    val confirmedBookings: Int = 0,
+    val pendingBookings: Int = 0,
+    val unassignedBookings: Int = 0,
+    val jobsInProgress: Int = 0,
+    val completedJobs: Int = 0,
+    val cancelledBookings: Int = 0,
+    val rescheduledBookings: Int = 0,
+    val availableTrucks: Int = 0,
+    val availableMovers: Int = 0,
+    val availableSubcontractors: Int = 0,
+    val outstandingTasks: Int = 0,
+    val schedulingConflicts: Int = 0,
+    val complianceAlerts: Int = 0
+)
+
+data class DispatchBoardSnapshot(
+    val todayDate: String,
+    val counts: DispatchBoardCounts,
+    val complianceAlerts: List<DispatchAlertRecord>
+)
+
+data class SuggestedPackageRecord(
+    val code: String,
+    val label: String,
+    val recommendedMovers: Int,
+    val reasons: List<String>,
+    val pricingNote: String
+)
+
+data class AllocationCandidateRecord(
+    val id: String,
+    val name: String,
+    val score: Int,
+    val hardBlocked: Boolean,
+    val reasons: List<String>,
+    val warnings: List<String>
+)
+
+data class AllocationRecommendationsRecord(
+    val jobId: String,
+    val jobTitle: String,
+    val suggestedPackage: SuggestedPackageRecord,
+    val vehicles: List<AllocationCandidateRecord>,
+    val crew: List<AllocationCandidateRecord>
+)
+
+data class CalendarDiscrepancyRecord(
+    val discrepancyKey: String,
+    val kind: String,
+    val matchConfidence: String,
+    val summary: String,
+    val jobId: String?,
+    val quoteId: String?,
+    val googleEventId: String?,
+    val evidenceJson: String,
+    val reviewStatus: String,
+    val resolutionNote: String,
+    val reviewVersion: String?,
+    val applyAction: CalendarApplyAction?
+)
+
+enum class CalendarApplyAction(val apiValue: String) {
+    LINK_QUOTE("link_quote_to_job"),
+    ACCEPT_TIME("accept_calendar_time"),
+    ACCEPT_ADDRESSES("accept_calendar_addresses")
+}
+
+data class CalendarReconSnapshot(
+    val discrepancies: List<CalendarDiscrepancyRecord>,
+    val liveChecked: Boolean,
+    val liveError: String?
+)
+
+data class ComplianceRecord(
+    val id: String,
+    val staffId: String,
+    val staffName: String,
+    val kind: String,
+    val referenceNumber: String,
+    val expiresOn: String?,
+    val status: String,
+    val verifiedAt: String?
+)
+
+data class OperationalDocumentRecord(
+    val id: String,
+    val ownerKind: String,
+    val ownerId: String,
+    val docKind: String,
+    val filename: String,
+    val mimeType: String,
+    val sizeBytes: Int,
+    val expiresOn: String?
+)
+
+data class SubcontractorOfferSummary(
+    val jobId: String,
+    val title: String,
+    val serviceDate: String?,
+    val confirmationStatus: String,
+    val vehicleName: String?
+)
+
+data class SubcontractorJobSummary(
+    val jobId: String,
+    val title: String,
+    val serviceDate: String?,
+    val state: String,
+    val pickup: String?,
+    val destination: String?,
+    val vehicleName: String?,
+    val assignedCrew: List<String>
+)
+
+data class SubcontractorTimesheetSummary(
+    val id: String,
+    val workDate: String,
+    val regularMinutes: Int,
+    val overtimeMinutes: Int,
+    val status: String,
+    val jobTitle: String,
+    val jobAccessRevoked: Boolean
+)
+
+data class SubcontractorWorkspaceRecord(
+    val profile: SubcontractorProfileRecord,
+    val approvedHours: Double,
+    val offers: List<SubcontractorOfferSummary>,
+    val upcomingJobs: List<SubcontractorJobSummary>,
+    val workHistory: List<SubcontractorJobSummary>,
+    val timesheets: List<SubcontractorTimesheetSummary>,
+    val statements: List<PaymentStatementRecord>,
+    val compliance: List<ComplianceRecord>,
+    val documents: List<OperationalDocumentRecord>
+)
+
 object OperationsRepository {
     private fun JSONObject.str(key: String): String? =
         if (isNull(key)) null else optString(key, "").trim().takeIf { it.isNotEmpty() }
@@ -612,7 +760,8 @@ object OperationsRepository {
         amount: String,
         reference: String,
         counterparty: String,
-        notes: String
+        notes: String,
+        requestId: String? = null
     ): ApiResult<String> = ApiClient.post(
         "/api/reconciliation",
         JSONObject()
@@ -623,6 +772,7 @@ object OperationsRepository {
             .put("reference", reference)
             .put("counterparty", counterparty)
             .put("notes", notes)
+            .apply { if (!requestId.isNullOrBlank()) put("requestId", requestId) }
     ) { JSONObject(it).getString("id") }
 
     /** [identicalPaymentReason] confirms a receipt identical to an existing payment (top-level field). */
@@ -671,4 +821,317 @@ object OperationsRepository {
         "/api/crm",
         JSONObject().put("action", "revoke_portal_link").put("tokenId", tokenId)
     ) { true }
+
+    suspend fun fetchDispatchBoard(
+        range: String = "week",
+        suburb: String = "",
+        subcontractorId: String = ""
+    ): ApiResult<DispatchBoardSnapshot> {
+        val q = buildList {
+            add("range=$range")
+            if (suburb.isNotBlank()) add("suburb=" + URLEncoder.encode(suburb.trim(), Charsets.UTF_8.name()))
+            if (subcontractorId.isNotBlank()) add("subcontractorId=" + URLEncoder.encode(subcontractorId, Charsets.UTF_8.name()))
+        }.joinToString("&")
+        return ApiClient.get("/api/dispatch?$q", ::parseDispatchBoardSnapshot)
+    }
+
+    internal fun parseDispatchBoardSnapshot(text: String): DispatchBoardSnapshot {
+        val root = JSONObject(text)
+        val c = root.optJSONObject("counts") ?: JSONObject()
+        val aArr = root.optJSONArray("complianceAlerts") ?: JSONArray()
+        val alerts = List(aArr.length()) { i ->
+            val o = aArr.getJSONObject(i)
+            DispatchAlertRecord(
+                subjectKind = o.optString("subjectKind", ""),
+                subjectName = o.optString("subjectName", ""),
+                severity = o.optString("severity", "expiring"),
+                message = o.optString("message", "")
+            )
+        }
+        return DispatchBoardSnapshot(
+            todayDate = root.optString("todayDate", ""),
+            counts = DispatchBoardCounts(
+                todayJobs = c.optInt("todayJobs"),
+                tomorrowJobs = c.optInt("tomorrowJobs"),
+                weeklyJobs = c.optInt("weeklyJobs"),
+                monthlyJobs = c.optInt("monthlyJobs"),
+                confirmedBookings = c.optInt("confirmedBookings"),
+                pendingBookings = c.optInt("pendingBookings"),
+                unassignedBookings = c.optInt("unassignedBookings"),
+                jobsInProgress = c.optInt("jobsInProgress"),
+                completedJobs = c.optInt("completedJobs"),
+                cancelledBookings = c.optInt("cancelledBookings"),
+                rescheduledBookings = c.optInt("rescheduledBookings"),
+                availableTrucks = c.optInt("availableTrucks"),
+                availableMovers = c.optInt("availableMovers"),
+                availableSubcontractors = c.optInt("availableSubcontractors"),
+                outstandingTasks = c.optInt("outstandingTasks"),
+                schedulingConflicts = c.optInt("schedulingConflicts"),
+                complianceAlerts = c.optInt("complianceAlerts")
+            ),
+            complianceAlerts = alerts
+        )
+    }
+
+    suspend fun fetchAllocationRecommendations(jobId: String): ApiResult<AllocationRecommendationsRecord> =
+        ApiClient.get("/api/dispatch?recommendFor=" + URLEncoder.encode(jobId, Charsets.UTF_8.name()), ::parseAllocationRecommendations)
+
+    internal fun parseAllocationRecommendations(text: String): AllocationRecommendationsRecord {
+        val root = JSONObject(text)
+        val pkg = root.getJSONObject("suggestedPackage")
+        fun parseReasons(arr: JSONArray?) = if (arr == null) emptyList() else List(arr.length()) { arr.optString(it) }
+        fun parseCand(arr: JSONArray?) = if (arr == null) emptyList() else List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val wArr = o.optJSONArray("warnings")
+            val warnings = if (wArr == null) emptyList() else List(wArr.length()) { w ->
+                wArr.getJSONObject(w).optString("reason", wArr.getJSONObject(w).optString("kind"))
+            }
+            AllocationCandidateRecord(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                score = o.optInt("score", 0),
+                hardBlocked = o.optBoolean("hardBlocked", false),
+                reasons = parseReasons(o.optJSONArray("reasons")),
+                warnings = warnings
+            )
+        }
+        return AllocationRecommendationsRecord(
+            jobId = root.getString("jobId"),
+            jobTitle = root.optString("jobTitle", ""),
+            suggestedPackage = SuggestedPackageRecord(
+                code = pkg.optString("code", ""),
+                label = pkg.optString("label", ""),
+                recommendedMovers = pkg.optInt("recommendedMovers", 2),
+                reasons = parseReasons(pkg.optJSONArray("reasons")),
+                pricingNote = pkg.optString("pricingNote", "")
+            ),
+            vehicles = parseCand(root.optJSONArray("vehicles")),
+            crew = parseCand(root.optJSONArray("crew"))
+        )
+    }
+
+    suspend fun fetchCalendarReconciliation(live: Boolean = true): ApiResult<CalendarReconSnapshot> =
+        ApiClient.get("/api/calendar-reconciliation" + if (live) "?live=1" else "", ::parseCalendarReconSnapshot)
+
+    internal fun parseCalendarReconSnapshot(text: String): CalendarReconSnapshot {
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("discrepancies") ?: JSONArray()
+        val items = List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            CalendarDiscrepancyRecord(
+                discrepancyKey = o.getString("discrepancyKey"),
+                kind = o.getString("kind"),
+                matchConfidence = o.optString("matchConfidence", "internal_rule"),
+                summary = o.getString("summary"),
+                jobId = o.str("jobId"),
+                quoteId = o.str("quoteId"),
+                googleEventId = o.str("googleEventId"),
+                evidenceJson = o.optJSONObject("evidence")?.toString(2) ?: "{}",
+                reviewStatus = o.optString("reviewStatus", "pending"),
+                resolutionNote = o.str("resolutionNote").orEmpty(),
+                reviewVersion = o.str("reviewVersion"),
+                applyAction = CalendarApplyAction.entries.firstOrNull { it.apiValue == o.str("applyAction") }
+            )
+        }
+        return CalendarReconSnapshot(items, root.optBoolean("liveChecked", false), root.str("liveError"))
+    }
+
+    suspend fun resolveCalendarDiscrepancy(
+        item: CalendarDiscrepancyRecord,
+        decision: String,
+        note: String,
+        live: Boolean,
+        applyAction: CalendarApplyAction? = null
+    ): ApiResult<Boolean> = ApiClient.post(
+        "/api/calendar-reconciliation",
+        calendarReviewBody(item, decision, note, live, applyAction)
+    ) { true }
+
+    internal fun calendarReviewBody(
+        item: CalendarDiscrepancyRecord,
+        decision: String,
+        note: String,
+        live: Boolean,
+        applyAction: CalendarApplyAction? = null
+    ): JSONObject = JSONObject()
+        .put("discrepancyKey", item.discrepancyKey)
+        .put("reviewVersion", requireNotNull(item.reviewVersion))
+        .put("decision", decision)
+        .put("resolutionNote", note)
+        .put("live", live)
+        .apply { applyAction?.let { put("applyAction", it.apiValue) } }
+
+    suspend fun fetchComplianceRecords(staffId: String? = null): ApiResult<List<ComplianceRecord>> {
+        val qs = if (staffId.isNullOrBlank()) "" else "?staffId=" + URLEncoder.encode(staffId, Charsets.UTF_8.name())
+        return ApiClient.get("/api/compliance$qs") { text ->
+            val arr = JSONObject(text).optJSONArray("records") ?: JSONArray()
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                ComplianceRecord(
+                    id = o.getString("id"),
+                    staffId = o.getString("staffId"),
+                    staffName = o.optString("staffName", ""),
+                    kind = o.getString("kind"),
+                    referenceNumber = o.optString("referenceNumber", ""),
+                    expiresOn = o.str("expiresOn"),
+                    status = o.optString("status", "pending_review"),
+                    verifiedAt = o.str("verifiedAt")
+                )
+            }
+        }
+    }
+
+    suspend fun saveComplianceRecord(
+        staffId: String,
+        kind: String,
+        referenceNumber: String,
+        expiresOn: String?,
+        verified: Boolean? = null
+    ): ApiResult<String> = ApiClient.post(
+        "/api/compliance",
+        JSONObject()
+            .put("action", "save")
+            .put("staffId", staffId)
+            .put("kind", kind)
+            .put("referenceNumber", referenceNumber)
+            .put("expiresOn", expiresOn?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            .apply { if (verified != null) put("verified", verified) }
+    ) { JSONObject(it).getString("id") }
+
+    suspend fun fetchOperationalDocuments(ownerKind: String, ownerId: String): ApiResult<List<OperationalDocumentRecord>> =
+        ApiClient.get("/api/documents/ops?ownerKind=$ownerKind&ownerId=" + URLEncoder.encode(ownerId, Charsets.UTF_8.name())) { text ->
+            val arr = JSONObject(text).optJSONArray("documents") ?: JSONArray()
+            List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                OperationalDocumentRecord(
+                    id = o.getString("id"),
+                    ownerKind = o.getString("owner_kind"),
+                    ownerId = o.getString("owner_id"),
+                    docKind = o.getString("doc_kind"),
+                    filename = o.getString("filename"),
+                    mimeType = o.getString("mime_type"),
+                    sizeBytes = o.optInt("size_bytes", 0),
+                    expiresOn = o.str("expires_on")
+                )
+            }
+        }
+
+    suspend fun fetchSubcontractorWorkspace(staffId: String? = null): ApiResult<SubcontractorWorkspaceRecord> {
+        val qs = if (staffId.isNullOrBlank()) "?workspace=1" else "?workspace=1&staffId=" + URLEncoder.encode(staffId, Charsets.UTF_8.name())
+        return ApiClient.get("/api/subcontractors$qs", ::parseSubcontractorWorkspace)
+    }
+
+    internal fun parseSubcontractorWorkspace(text: String): SubcontractorWorkspaceRecord {
+        val ws = JSONObject(text).getJSONObject("workspace")
+            val p = ws.getJSONObject("profile")
+            val profile = SubcontractorProfileRecord(
+                staffId = p.getString("staffId"),
+                companyName = p.optString("companyName", ""),
+                contactName = p.optString("contactName", ""),
+                contactPhone = p.optString("contactPhone", ""),
+                licenceNumber = p.optString("licenceNumber", ""),
+                insuranceProvider = p.optString("insuranceProvider", ""),
+                insurancePolicy = p.optString("insurancePolicy", ""),
+                insuranceExpiry = p.str("insuranceExpiry"),
+                paymentTermsDays = if (p.isNull("paymentTermsDays")) null else p.optInt("paymentTermsDays"),
+                notes = p.optString("notes", ""),
+                insuranceExpired = p.optBoolean("insuranceExpired", false),
+                insuranceExpiringSoon = p.optBoolean("insuranceExpiringSoon", false)
+            )
+            fun parseOffers(arr: JSONArray?) = if (arr == null) emptyList() else List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                SubcontractorOfferSummary(
+                    jobId = o.getString("jobId"),
+                    title = o.optString("title", "Job offer"),
+                    serviceDate = o.str("serviceDate"),
+                    confirmationStatus = o.optString("confirmationStatus", "pending_acceptance"),
+                    vehicleName = o.optJSONObject("vehicle")?.str("name")
+                )
+            }
+            fun parseJobs(arr: JSONArray?) = if (arr == null) emptyList() else List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                val crewArr = o.optJSONArray("assignedCrew")
+                val crew = if (crewArr == null) emptyList() else List(crewArr.length()) { crewArr.optString(it) }
+                SubcontractorJobSummary(
+                    jobId = o.getString("jobId"),
+                    title = o.optString("title", ""),
+                    serviceDate = o.str("serviceDate"),
+                    state = o.optString("state", ""),
+                    pickup = o.str("pickup"),
+                    destination = o.str("destination"),
+                    vehicleName = o.optJSONObject("vehicle")?.str("name"),
+                    assignedCrew = crew
+                )
+            }
+            val tsArr = ws.optJSONArray("timesheets") ?: JSONArray()
+            val timesheets = List(tsArr.length()) { i ->
+                val o = tsArr.getJSONObject(i)
+                SubcontractorTimesheetSummary(
+                    id = o.getString("id"),
+                    workDate = o.getString("workDate"),
+                    regularMinutes = o.optInt("regularMinutes", 0),
+                    overtimeMinutes = o.optInt("overtimeMinutes", 0),
+                    status = o.getString("status"),
+                    jobTitle = o.optString("jobTitle", ""),
+                    jobAccessRevoked = o.optBoolean("jobAccessRevoked", false)
+                )
+            }
+            val stArr = ws.optJSONArray("statements") ?: JSONArray()
+            val statements = List(stArr.length()) { i ->
+                val o = stArr.getJSONObject(i)
+                PaymentStatementRecord(
+                    id = o.getString("id"),
+                    statementNumber = o.getString("statement_number"),
+                    staffId = profile.staffId,
+                    staffName = profile.companyName,
+                    employmentType = "subcontractor",
+                    periodStart = o.getString("period_start"),
+                    periodEnd = o.getString("period_end"),
+                    grossPay = o.optString("gross_pay", "0.00"),
+                    reimbursements = o.optString("reimbursements", "0.00"),
+                    totalPayable = o.optString("total_payable", "0.00"),
+                    status = o.getString("status"),
+                    paymentReference = o.optString("payment_reference", "")
+                )
+            }
+            val cArr = ws.optJSONArray("compliance") ?: JSONArray()
+            val comp = List(cArr.length()) { i ->
+                val o = cArr.getJSONObject(i)
+                ComplianceRecord(
+                    id = o.getString("id"),
+                    staffId = o.getString("staffId"),
+                    staffName = o.optString("staffName", ""),
+                    kind = o.getString("kind"),
+                    referenceNumber = o.optString("referenceNumber", ""),
+                    expiresOn = o.str("expiresOn"),
+                    status = o.optString("status", "pending_review"),
+                    verifiedAt = o.str("verifiedAt")
+                )
+            }
+            val dArr = ws.optJSONArray("documents") ?: JSONArray()
+            val docs = List(dArr.length()) { i ->
+                val o = dArr.getJSONObject(i)
+                OperationalDocumentRecord(
+                    id = o.getString("id"),
+                    ownerKind = o.getString("owner_kind"),
+                    ownerId = o.getString("owner_id"),
+                    docKind = o.getString("doc_kind"),
+                    filename = o.getString("filename"),
+                    mimeType = o.getString("mime_type"),
+                    sizeBytes = o.optInt("size_bytes", 0),
+                    expiresOn = o.str("expires_on")
+                )
+            }
+        return SubcontractorWorkspaceRecord(
+            profile = profile,
+            approvedHours = ws.optDouble("approvedHours", 0.0),
+            offers = parseOffers(ws.optJSONArray("offers")),
+            upcomingJobs = parseJobs(ws.optJSONArray("upcomingJobs")),
+            workHistory = parseJobs(ws.optJSONArray("workHistory")),
+            timesheets = timesheets,
+            statements = statements,
+            compliance = comp,
+            documents = docs
+        )
+    }
 }

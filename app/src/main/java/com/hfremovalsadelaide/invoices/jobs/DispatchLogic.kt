@@ -13,9 +13,10 @@ data class DispatchFilter(
     val unassignedOnly: Boolean = false,
     val subcontractorsOnly: Boolean = false,
     val crew: String? = null,
-    val truck: String? = null
+    val truck: String? = null,
+    val suburb: String? = null
 ) {
-    val active: Boolean get() = unassignedOnly || subcontractorsOnly || crew != null || truck != null
+    val active: Boolean get() = unassignedOnly || subcontractorsOnly || crew != null || truck != null || !suburb.isNullOrBlank()
 }
 
 enum class AttentionLevel { NONE, MEDIUM, HIGH }
@@ -82,6 +83,11 @@ object DispatchLogic {
         if (filter.subcontractorsOnly && job.assignmentDetails.orEmpty().none { it.role == "subcontractor" }) return false
         filter.crew?.let { wanted -> if (job.assignees.none { norm(it) == norm(wanted) }) return false }
         filter.truck?.let { wanted -> if (norm(job.truck) != norm(wanted)) return false }
+        filter.suburb?.trim()?.takeIf { it.isNotEmpty() }?.let { wanted ->
+            val needle = wanted.lowercase()
+            val hay = listOfNotNull(job.pickup, job.destination, job.title).joinToString(" ").lowercase()
+            if (!hay.contains(needle)) return false
+        }
         return true
     }
 
@@ -91,6 +97,11 @@ object DispatchLogic {
     fun crewChoices(jobs: List<Job>): List<String> = distinctSorted(jobs.flatMap { it.assignees })
 
     fun truckChoices(jobs: List<Job>): List<String> = distinctSorted(jobs.mapNotNull { it.truck })
+
+    fun suburbChoices(jobs: List<Job>): List<String> = distinctSorted(
+        jobs.flatMap { listOfNotNull(it.pickup, it.destination) }
+            .flatMap { addr -> addr.split(',').map { it.trim() }.filter { it.length >= 3 && !it.all(Char::isDigit) } }
+    )
 
     /** Urgent and high priority first, then earliest start; jobs with no time go last. */
     fun laneOrder(jobs: List<Job>): List<Job> =

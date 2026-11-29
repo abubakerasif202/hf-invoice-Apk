@@ -65,6 +65,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.data.AllocationRecommendationsRecord
+import com.hfremovalsadelaide.invoices.data.DispatchBoardSnapshot
 import com.hfremovalsadelaide.invoices.data.StaffMember
 import com.hfremovalsadelaide.invoices.data.VehicleRecord
 import com.hfremovalsadelaide.invoices.jobs.BookingStatus
@@ -111,6 +113,9 @@ fun JobsScreen(
     onRescheduleJob: (jobId: String, startIso: String, endIso: String, reason: String) -> Unit = { _, _, _, _ -> },
     onDispatchFilterChanged: (DispatchFilter) -> Unit = {},
     onSetPriority: (jobId: String, JobPriority) -> Unit = { _, _ -> },
+    dispatchBoard: DispatchBoardSnapshot? = null,
+    allocationRecs: AllocationRecommendationsRecord? = null,
+    onRequestRecommendations: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val snap = state.snapshot
@@ -162,7 +167,8 @@ fun JobsScreen(
                 onRequestAssign = { assignTarget = it },
                 onRequestReschedule = { rescheduleTarget = it },
                 onDispatchFilterChanged = onDispatchFilterChanged,
-                onSetPriority = onSetPriority
+                onSetPriority = onSetPriority,
+                dispatchBoard = dispatchBoard
             )
         }
     }
@@ -173,6 +179,8 @@ fun JobsScreen(
             staff = availableStaff,
             vehicles = availableVehicles,
             otherJobs = state.snapshot?.jobs.orEmpty(),
+            recommendations = allocationRecs?.takeIf { it.jobId == job.id },
+            onRequestRecommendations = { onRequestRecommendations(job.id) },
             onDismiss = { assignTarget = null },
             onSave = { assignments, vehicleId, truck, travel, dispatch ->
                 assignTarget = null
@@ -206,7 +214,8 @@ private fun JobsContent(
     onRequestAssign: (Job) -> Unit,
     onRequestReschedule: (Job) -> Unit,
     onDispatchFilterChanged: (DispatchFilter) -> Unit,
-    onSetPriority: (jobId: String, JobPriority) -> Unit
+    onSetPriority: (jobId: String, JobPriority) -> Unit,
+    dispatchBoard: DispatchBoardSnapshot? = null
 ) {
     val live = state.filteredJobs()
     LazyColumn(
@@ -284,7 +293,26 @@ private fun JobsContent(
 
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val stats = listOf(
+                val c = dispatchBoard?.counts
+                val stats = if (c != null) listOf(
+                    "Today" to c.todayJobs,
+                    "Tomorrow" to c.tomorrowJobs,
+                    "Week" to c.weeklyJobs,
+                    "Month" to c.monthlyJobs,
+                    "Confirmed" to c.confirmedBookings,
+                    "Pending" to c.pendingBookings,
+                    "Unassigned" to c.unassignedBookings,
+                    "In progress" to c.jobsInProgress,
+                    "Completed" to c.completedJobs,
+                    "Cancelled" to c.cancelledBookings,
+                    "Rescheduled" to c.rescheduledBookings,
+                    "Avail Trucks" to c.availableTrucks,
+                    "Avail Movers" to c.availableMovers,
+                    "Avail Subs" to c.availableSubcontractors,
+                    "Tasks" to c.outstandingTasks,
+                    "Conflicts" to c.schedulingConflicts,
+                    "Compliance" to c.complianceAlerts
+                ) else listOf(
                     "Today" to snap.todayConfirmed.size,
                     "Upcoming" to snap.upcoming.size,
                     "In progress" to snap.inProgress.size,
@@ -295,7 +323,7 @@ private fun JobsContent(
                     "Conflicts" to snap.conflicts.size
                 )
                 items(stats) { (label, n) ->
-                    val alert = (label == "Conflicts" || label == "Unconfirmed" || label == "Sign-off due" || label == "Missing info") && n > 0
+                    val alert = (label == "Conflicts" || label == "Compliance" || label == "Unassigned" || label == "Unconfirmed" || label == "Sign-off due" || label == "Missing info") && n > 0
                     AssistChip(
                         onClick = {},
                         label = { Text("$label $n", maxLines = 1) },
@@ -306,6 +334,15 @@ private fun JobsContent(
                         modifier = Modifier.semantics { contentDescription = "$label: $n" }
                     )
                 }
+            }
+        }
+        if (dispatchBoard != null && dispatchBoard.complianceAlerts.isNotEmpty()) {
+            item {
+                Text(
+                    "Compliance alerts: " + dispatchBoard.complianceAlerts.joinToString("; ") { "${it.subjectName}: ${it.message}" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
         }
         if (snap.conflicts.isNotEmpty()) item {
@@ -342,7 +379,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dispatchBoard(
         DateNav(JobFormat.day(state.selectedDate), { onSelectDate(state.selectedDate.minusDays(1)) }, { onSelectDate(state.selectedDate.plusDays(1)) })
     }
     item(key = "dispatch_filter") {
-        DispatchFilterMenu(filter = state.dispatchFilter, crew = DispatchLogic.crewChoices(jobs), trucks = DispatchLogic.truckChoices(jobs), onChange = onFilterChanged)
+        DispatchFilterMenu(
+            filter = state.dispatchFilter,
+            crew = DispatchLogic.crewChoices(jobs),
+            trucks = DispatchLogic.truckChoices(jobs),
+            suburbs = DispatchLogic.suburbChoices(jobs),
+            onChange = onFilterChanged
+        )
     }
     // Multi-day jobs appear on every day they cover; priority then start time orders each lane.
     val dayJobs = DispatchLogic.laneOrder(
@@ -406,13 +449,20 @@ private fun androidx.compose.foundation.lazy.LazyListScope.dispatchBoard(
 
 /** One compact menu for every dispatch filter: unassigned, subcontractor jobs, a single truck or a single crew member. */
 @Composable
-private fun DispatchFilterMenu(filter: DispatchFilter, crew: List<String>, trucks: List<String>, onChange: (DispatchFilter) -> Unit) {
+private fun DispatchFilterMenu(
+    filter: DispatchFilter,
+    crew: List<String>,
+    trucks: List<String>,
+    suburbs: List<String> = emptyList(),
+    onChange: (DispatchFilter) -> Unit
+) {
     var open by remember { mutableStateOf(false) }
     val summary = listOfNotNull(
         "Unassigned".takeIf { filter.unassignedOnly },
         "Subcontractors".takeIf { filter.subcontractorsOnly },
         filter.truck,
-        filter.crew
+        filter.crew,
+        filter.suburb
     ).joinToString(" · ")
     Box {
         AssistChip(
@@ -444,6 +494,12 @@ private fun DispatchFilterMenu(filter: DispatchFilter, crew: List<String>, truck
                 Text("Crew member", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 crew.forEach { c ->
                     DropdownMenuItem(text = { Text(check(filter.crew.equals(c, true), c)) }, onClick = { pick(filter.copy(crew = if (filter.crew.equals(c, true)) null else c)) })
+                }
+            }
+            if (suburbs.isNotEmpty()) {
+                Text("Suburb", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                suburbs.take(12).forEach { s ->
+                    DropdownMenuItem(text = { Text(check(filter.suburb.equals(s, true), s)) }, onClick = { pick(filter.copy(suburb = if (filter.suburb.equals(s, true)) null else s)) })
                 }
             }
         }
@@ -723,7 +779,9 @@ fun AssignCrewDialog(
     vehicles: List<VehicleRecord>,
     onDismiss: () -> Unit,
     onSave: (List<Triple<String?, String, String>>, String?, String?, String, String) -> Unit,
-    otherJobs: List<Job> = emptyList()
+    otherJobs: List<Job> = emptyList(),
+    recommendations: AllocationRecommendationsRecord? = null,
+    onRequestRecommendations: () -> Unit = {}
 ) {
     var selectedVehicleId by remember { mutableStateOf(job.vehicleId) }
     var truckText by remember { mutableStateOf(job.truck.orEmpty()) }
@@ -772,6 +830,54 @@ fun AssignCrewDialog(
         title = { Text("Assign Crew & Vehicle") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onRequestRecommendations, modifier = Modifier.testTag("recommend_allocation_button")) {
+                    Text("Recommend Truck & Crew")
+                }
+                recommendations?.let { recs ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Suggested Package: ${recs.suggestedPackage.label} (${recs.suggestedPackage.recommendedMovers} movers)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            recs.suggestedPackage.reasons.forEach { reason ->
+                                Text("• $reason", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(recs.suggestedPackage.pricingNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (recs.vehicles.isNotEmpty()) {
+                                Text("Recommended Trucks", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                recs.vehicles.take(4).forEach { vRec ->
+                                    val blockedTag = if (vRec.hardBlocked) " [BLOCKED]" else " (score ${vRec.score})"
+                                    FilterChip(
+                                        selected = selectedVehicleId == vRec.id,
+                                        onClick = {
+                                            selectedVehicleId = vRec.id
+                                            truckText = vRec.name
+                                        },
+                                        label = { Text("${vRec.name}$blockedTag") }
+                                    )
+                                    val hint = (vRec.reasons + vRec.warnings).joinToString(" · ")
+                                    if (hint.isNotBlank()) Text(hint, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (recs.crew.isNotEmpty()) {
+                                Text("Recommended Crew", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                recs.crew.take(6).forEach { cRec ->
+                                    val blockedTag = if (cRec.hardBlocked) " [BLOCKED]" else " (score ${cRec.score})"
+                                    val sel = cRec.id in selectedStaff
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { selectedStaff = if (sel) selectedStaff - cRec.id else selectedStaff + cRec.id },
+                                        label = { Text("${cRec.name}$blockedTag") }
+                                    )
+                                    val hint = (cRec.reasons + cRec.warnings).joinToString(" · ")
+                                    if (hint.isNotBlank()) Text(hint, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (vehicles.isNotEmpty()) {
                     Text("Select Truck", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

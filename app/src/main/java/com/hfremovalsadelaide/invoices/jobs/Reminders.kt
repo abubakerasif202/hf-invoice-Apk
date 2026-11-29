@@ -72,9 +72,13 @@ object ReminderText {
         NotificationCategory.COMPLETED, NotificationCategory.SIGNOFF_PENDING -> "Job update"
         NotificationCategory.RESCHEDULED_OR_CANCELLED, NotificationCategory.ASSIGNMENT_CHANGED -> "Booking change"
         NotificationCategory.JOB_CONFIRMED -> "Booking confirmed"
-        NotificationCategory.TRUCK_UNAVAILABLE -> "Fleet alert"
+        NotificationCategory.TRUCK_UNAVAILABLE, NotificationCategory.VEHICLE_MAINTENANCE -> "Fleet alert"
         NotificationCategory.INVOICE_OVERDUE -> "Invoice alert"
         NotificationCategory.TIMESHEET_PENDING -> "Timesheet update"
+        NotificationCategory.SCHEDULE_CONFLICT -> "Dispatch conflict"
+        NotificationCategory.UNASSIGNED_BOOKING -> "Unassigned booking"
+        NotificationCategory.COMPLIANCE_EXPIRY -> "Compliance alert"
+        NotificationCategory.ASSIGNMENT_ACCEPTED, NotificationCategory.ASSIGNMENT_REJECTED -> "Assignment offer update"
         NotificationCategory.UPCOMING_24H,
         NotificationCategory.UPCOMING_1H,
         NotificationCategory.STARTING_SOON_15M,
@@ -96,8 +100,14 @@ object ReminderText {
             NotificationCategory.ASSIGNMENT_CHANGED -> "Crew assignment changed"
             NotificationCategory.JOB_CONFIRMED -> "Booking marked confirmed"
             NotificationCategory.TRUCK_UNAVAILABLE -> "Assigned vehicle requires attention"
+            NotificationCategory.VEHICLE_MAINTENANCE -> "Vehicle maintenance, rego, or insurance alert"
             NotificationCategory.INVOICE_OVERDUE -> "An invoice requires follow-up"
             NotificationCategory.TIMESHEET_PENDING -> "Timesheets awaiting review"
+            NotificationCategory.SCHEDULE_CONFLICT -> "Scheduling overlap or conflict detected"
+            NotificationCategory.UNASSIGNED_BOOKING -> "Confirmed booking still requires crew or truck"
+            NotificationCategory.COMPLIANCE_EXPIRY -> "Staff or subcontractor compliance expiry requires review"
+            NotificationCategory.ASSIGNMENT_ACCEPTED -> "A worker accepted an assignment offer"
+            NotificationCategory.ASSIGNMENT_REJECTED -> "A worker declined or an assignment was rejected"
         }
     }
 }

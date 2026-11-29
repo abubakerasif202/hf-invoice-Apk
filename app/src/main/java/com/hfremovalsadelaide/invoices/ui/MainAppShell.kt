@@ -319,6 +319,7 @@ fun MainAppShell(
             AppDestination.JOBS -> {
                 jobsViewModel.load()
                 jobsViewModel.loadPreferences()
+                if (user.can("jobs.read")) platformViewModel.loadDispatchBoard()
                 if (user.can("staff.manage") || user.can("jobs.assign")) platformViewModel.loadStaff()
                 if (user.can("fleet.read")) platformViewModel.loadFleet()
             }
@@ -621,6 +622,9 @@ fun MainAppShell(
                                 canDispatch = RoleUiPolicy.canDispatch(platformState.user),
                                 availableStaff = platformState.staff,
                                 availableVehicles = platformState.fleet?.vehicles.orEmpty(),
+                                dispatchBoard = platformState.dispatchBoard,
+                                allocationRecs = platformState.allocationRecs,
+                                onRequestRecommendations = platformViewModel::loadAllocationRecommendations,
                                 modifier = Modifier.fillMaxSize()
                             )
 

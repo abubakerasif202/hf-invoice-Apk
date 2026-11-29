@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -41,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
+import com.hfremovalsadelaide.invoices.data.CalendarApplyAction
 import com.hfremovalsadelaide.invoices.data.EnquiryAttachmentRecord
 import com.hfremovalsadelaide.invoices.data.EnquiryCategories
 import com.hfremovalsadelaide.invoices.data.EnquiryContact
@@ -82,11 +85,18 @@ internal fun SubcontractorPortalScreen(
     assignedJobs: List<Job>,
     onOpenJob: (String) -> Unit,
     onRespondAssignment: (jobId: String, decision: String) -> Unit,
-    onDownloadStatementPdf: (statementId: String) -> Unit
+    onDownloadStatementPdf: (statementId: String) -> Unit,
+    onDownloadDocument: (url: String, mimeType: String) -> Unit = { _, _ -> }
 ) {
     val userId = state.user?.id
-    val profile = state.subcontractors.firstOrNull { userId != null && it.staffId == userId }
+    val ws = state.subcontractorWorkspace
+    val profile = ws?.profile ?: state.subcontractors.firstOrNull { userId != null && it.staffId == userId }
     var showAvailabilityDialog by remember { mutableStateOf(false) }
+    var showComplianceDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userId) {
+        if (userId != null) vm.loadSubcontractorWorkspace(null)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -94,7 +104,14 @@ internal fun SubcontractorPortalScreen(
         modifier = Modifier.fillMaxSize().testTag("subcontractor_portal_screen")
     ) {
         item {
-            HfSectionCard(title = "My Compliance & Terms") {
+            HfSectionCard(
+                title = "My Compliance & Terms",
+                trailing = {
+                    if (userId != null) {
+                        OutlinedButton(onClick = { showComplianceDialog = true }) { Text("Update Record") }
+                    }
+                }
+            ) {
                 if (profile == null) {
                     Text(
                         "No subcontractor business profile recorded yet. Contact dispatch/admin to update licence and insurance.",
@@ -115,6 +132,17 @@ internal fun SubcontractorPortalScreen(
                     }
                     profile.paymentTermsDays?.let {
                         Text("Payment terms: Net $it days", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                val compRecords = ws?.compliance.orEmpty()
+                if (compRecords.isNotEmpty()) {
+                    Spacer(Modifier.size(4.dp))
+                    compRecords.forEach { rec ->
+                        Text(
+                            "${rec.kind.replace('_', ' ')}: ${rec.referenceNumber.ifBlank { "-" }} · ${rec.status.uppercase()} (${rec.expiresOn ?: "No expiry"})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (rec.status == "expired") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -147,35 +175,131 @@ internal fun SubcontractorPortalScreen(
             }
         }
 
-        item {
-            HfSectionCard(title = "Assigned Jobs & Confirmation (${assignedJobs.size})") {
-                if (assignedJobs.isEmpty()) {
-                    Text("No active assigned jobs.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    assignedJobs.forEach { job ->
-                        val myAssign = job.assignmentDetails.orEmpty().firstOrNull { it.staffId == userId }
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(job.title.ifBlank { "Booking" }, fontWeight = FontWeight.Bold)
-                                Text("${job.serviceDate ?: "-"} · ${job.truck ?: "Truck TBC"}", style = MaterialTheme.typography.bodySmall)
-                                myAssign?.let {
-                                    Text("Status: ${it.confirmationStatus.replace('_', ' ')}", style = MaterialTheme.typography.labelSmall)
+        if (ws != null) {
+            item {
+                HfSectionCard(title = "Assignment Offers (${ws.offers.size})") {
+                    if (ws.offers.isEmpty()) {
+                        Text("No open or pending offers.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        ws.offers.forEach { offer ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Job assignment offer", fontWeight = FontWeight.Bold)
+                                    Text("${offer.serviceDate ?: "Date TBC"} · ${offer.confirmationStatus.replace('_', ' ')}", style = MaterialTheme.typography.bodySmall)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (offer.confirmationStatus == "pending_acceptance") {
+                                            Button(
+                                                onClick = { vm.respondToAssignmentOffer(offer.jobId, "accept") },
+                                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                            ) { Text("Accept Offer") }
+                                        }
+                                        if (offer.confirmationStatus in setOf("pending_acceptance", "worker_accepted", "confirmed")) {
+                                            OutlinedButton(onClick = { vm.respondToAssignmentOffer(offer.jobId, "decline") }) { Text("Decline") }
+                                        }
+                                    }
                                 }
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (myAssign?.confirmationStatus == "confirmed") {
-                                        OutlinedButton(onClick = { onOpenJob(job.id) }) { Text("Open Job Sheet") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                HfSectionCard(title = "Confirmed Upcoming Jobs (${ws.upcomingJobs.size})") {
+                    if (ws.upcomingJobs.isEmpty()) {
+                        Text("No confirmed upcoming jobs.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        ws.upcomingJobs.forEach { job ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(job.title.ifBlank { "Confirmed Booking" }, fontWeight = FontWeight.Bold)
+                                    Text("${job.serviceDate ?: "-"} · ${job.vehicleName ?: "Truck TBC"}", style = MaterialTheme.typography.bodySmall)
+                                    if (!job.pickup.isNullOrBlank() || !job.destination.isNullOrBlank()) {
+                                        Text("${job.pickup.orEmpty()} -> ${job.destination.orEmpty()}", style = MaterialTheme.typography.labelSmall)
                                     }
-                                    if (myAssign?.confirmationStatus == "pending_acceptance") {
-                                        Button(
-                                            onClick = { onRespondAssignment(job.id, "accept") },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
-                                        ) { Text("Accept") }
+                                    if (job.assignedCrew.isNotEmpty()) {
+                                        Text("Crew: ${job.assignedCrew.joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
                                     }
-                                    if (myAssign?.confirmationStatus in setOf("pending_acceptance", "worker_accepted", "confirmed")) {
-                                        OutlinedButton(onClick = { onRespondAssignment(job.id, "decline") }) { Text("Decline") }
+                                    OutlinedButton(onClick = { onOpenJob(job.jobId) }) { Text("Open Job Sheet") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (ws.workHistory.isNotEmpty()) {
+                item {
+                    HfSectionCard(title = "Work History (${ws.workHistory.size})") {
+                        ws.workHistory.take(15).forEach { job ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(job.title.ifBlank { "Completed Job" }, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                    Text("${job.serviceDate ?: "-"} · ${job.state}", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(onClick = { onOpenJob(job.jobId) }) { Text("View") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                HfSectionCard(title = "Timesheets · ${"%.1f".format(ws.approvedHours)}h Approved") {
+                    if (ws.timesheets.isEmpty()) {
+                        Text("No timesheets submitted yet.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        ws.timesheets.take(20).forEach { ts ->
+                            val hrs = "%.1f".format((ts.regularMinutes + ts.overtimeMinutes) / 60.0)
+                            val jobLabel = if (ts.jobAccessRevoked) "Assignment access revoked (historical pay record preserved)" else ts.jobTitle.ifBlank { "Shift" }
+                            Text(
+                                "${ts.workDate} · ${hrs}h · ${ts.status.uppercase()} · $jobLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ts.jobAccessRevoked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                HfSectionCard(title = "Assigned Jobs & Confirmation (${assignedJobs.size})") {
+                    if (assignedJobs.isEmpty()) {
+                        Text("No active assigned jobs.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        assignedJobs.forEach { job ->
+                            val myAssign = job.assignmentDetails.orEmpty().firstOrNull { it.staffId == userId }
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val confirmed = myAssign?.confirmationStatus == "confirmed"
+                                    Text(if (confirmed) job.title.ifBlank { "Booking" } else "Job assignment offer", fontWeight = FontWeight.Bold)
+                                    val date = job.serviceDate ?: "Date TBC"
+                                    Text(if (confirmed) "$date · ${job.truck ?: "Truck TBC"}" else date, style = MaterialTheme.typography.bodySmall)
+                                    myAssign?.let {
+                                        Text("Status: ${it.confirmationStatus.replace('_', ' ')}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (myAssign?.confirmationStatus == "confirmed") {
+                                            OutlinedButton(onClick = { onOpenJob(job.id) }) { Text("Open Job Sheet") }
+                                        }
+                                        if (myAssign?.confirmationStatus == "pending_acceptance") {
+                                            Button(
+                                                onClick = { onRespondAssignment(job.id, "accept") },
+                                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                            ) { Text("Accept") }
+                                        }
+                                        if (myAssign?.confirmationStatus in setOf("pending_acceptance", "worker_accepted", "confirmed")) {
+                                            OutlinedButton(onClick = { onRespondAssignment(job.id, "decline") }) { Text("Decline") }
+                                        }
                                     }
                                 }
                             }
@@ -186,7 +310,7 @@ internal fun SubcontractorPortalScreen(
         }
 
         item {
-            val stmts = state.timesheets?.statements.orEmpty()
+            val stmts = ws?.statements ?: state.timesheets?.statements.orEmpty()
             HfSectionCard(title = "My Payment Statements (${stmts.size})") {
                 if (stmts.isEmpty()) {
                     Text("No payment statements issued yet.", style = MaterialTheme.typography.bodySmall)
@@ -203,6 +327,22 @@ internal fun SubcontractorPortalScreen(
                 }
             }
         }
+
+        if (ws != null && ws.documents.isNotEmpty()) {
+            item {
+                HfSectionCard(title = "My Compliance Documents (${ws.documents.size})") {
+                    ws.documents.forEach { d ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(d.filename, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                Text("${d.docKind} · ${d.expiresOn ?: "No expiry"}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { onDownloadDocument("/api/documents/ops/${d.id}", d.mimeType) }) { Text("Open") }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showAvailabilityDialog) {
@@ -213,6 +353,143 @@ internal fun SubcontractorPortalScreen(
                 vm.saveOwnAvailability(kind, startsOn, endsOn, note)
             }
         )
+    }
+
+    if (showComplianceDialog && userId != null) {
+        StaffComplianceDialog(
+            staffName = state.user.name,
+            records = ws?.compliance.orEmpty(),
+            onDismiss = { showComplianceDialog = false },
+            onSave = { kind, ref, exp, _ ->
+                showComplianceDialog = false
+                vm.saveCompliance(userId, kind, ref, exp, null)
+            },
+            allowVerify = false
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CalendarReconciliationScreen(
+    state: PlatformUiState,
+    vm: PlatformViewModel,
+    onOpenJob: (String) -> Unit
+) {
+    LaunchedEffect(Unit) {
+        if (state.calendarRecon == null) vm.loadCalendarReconciliation(false)
+    }
+    val recon = state.calendarRecon
+    val canApply = state.user?.can("jobs.assign") == true
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize().testTag("calendar_reconciliation_screen")
+    ) {
+        item {
+            HfSectionCard(
+                title = "Read-Only Google Calendar Audit",
+                trailing = {
+                    Button(
+                        onClick = { vm.loadCalendarReconciliation(true) },
+                        enabled = !state.calendarReviewBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                    ) { Text("Live Check") }
+                }
+            ) {
+                Text(
+                    "Compares read-only Google Calendar events with internal bookings without modifying Google Calendar or converting enquiries into bookings automatically.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                recon?.liveError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (state.calendarReviewBusy) Text("Checking Calendar reconciliation…", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        val itemsList = recon?.discrepancies.orEmpty()
+        if (itemsList.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    Icons.Rounded.EventNote,
+                    "No discrepancies detected",
+                    "Run Live Check to audit Google Calendar bookings against the app."
+                )
+            }
+        } else {
+            items(itemsList, key = { it.discrepancyKey }) { d ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                d.kind.replace('_', ' ').uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            StatusBadge(
+                                label = d.reviewStatus.uppercase(),
+                                containerColor = if (d.reviewStatus == "approved") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        if (d.matchConfidence == "review_suggestion") {
+                            StatusBadge(
+                                label = "Fuzzy Review Suggestion (Unconfirmed)",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Text(d.summary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        if (d.resolutionNote.isNotBlank()) {
+                            Text("Note: ${d.resolutionNote}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (d.evidenceJson != "{}") {
+                            Text(d.evidenceJson, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            d.jobId?.let { jId ->
+                                OutlinedButton(onClick = { onOpenJob(jId) }) { Text("Open Booking") }
+                            }
+                            if (d.reviewStatus == "pending" && d.reviewVersion != null) {
+                                OutlinedButton(
+                                    enabled = !state.calendarReviewBusy,
+                                    onClick = {
+                                        vm.resolveCalendarDiscrepancy(d, "approved", "Reviewed in mobile dispatch console")
+                                    }
+                                ) { Text("Approve finding") }
+                                if (canApply) d.applyAction?.let { action ->
+                                    Button(
+                                        enabled = !state.calendarReviewBusy,
+                                        onClick = {
+                                            vm.resolveCalendarDiscrepancy(d, "approved", "Reviewed in mobile dispatch console", action)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                                    ) {
+                                        Text(when (action) {
+                                            CalendarApplyAction.LINK_QUOTE -> "Approve and link quote"
+                                            CalendarApplyAction.ACCEPT_TIME -> "Approve and apply Calendar time"
+                                            CalendarApplyAction.ACCEPT_ADDRESSES -> "Approve and apply Calendar addresses"
+                                        })
+                                    }
+                                }
+                                OutlinedButton(
+                                    enabled = !state.calendarReviewBusy,
+                                    onClick = {
+                                        vm.resolveCalendarDiscrepancy(d, "dismissed", "Dismissed in mobile dispatch console")
+                                    }
+                                ) { Text("Dismiss") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

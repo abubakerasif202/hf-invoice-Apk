@@ -47,7 +47,10 @@ data class VehicleRecord(
     val status: String,
     val regoExpiry: String?,
     val nextServiceDate: String?,
-    val notes: String
+    val notes: String,
+    val truckCategory: String = "",
+    val insuranceExpiry: String? = null,
+    val outOfServiceReason: String = ""
 )
 
 data class VehicleLogRecord(
@@ -58,7 +61,24 @@ data class VehicleLogRecord(
     val cost: String?,
     val odometer: Int?,
     val vendor: String,
-    val notes: String
+    val notes: String,
+    val inspectionPassed: Boolean? = null,
+    val nextDueDate: String? = null
+)
+
+data class FleetUtilisationRecord(
+    val vehicleId: String,
+    val vehicleName: String,
+    val truckCategory: String,
+    val status: String,
+    val scheduledJobsCount: Int,
+    val completedJobsCount: Int,
+    val scheduledHours: Double,
+    val utilisationPercent: Int,
+    val fuelCost: String,
+    val maintenanceCost: String,
+    val inspectionCount: Int,
+    val lastInspectionOn: String?
 )
 
 data class FleetAlert(
@@ -80,7 +100,9 @@ data class FleetSnapshot(
     val vehicles: List<VehicleRecord>,
     val logs: List<VehicleLogRecord>,
     val alerts: List<FleetAlert>,
-    val overlaps: List<FleetOverlap>
+    val overlaps: List<FleetOverlap>,
+    val utilisation: List<FleetUtilisationRecord> = emptyList(),
+    val trackingConnected: Boolean = false
 )
 
 data class RateCard(
@@ -310,7 +332,8 @@ data class NotificationFeedItem(
     val jobId: String?,
     val invoiceId: String?,
     val readAt: String?,
-    val createdAt: String
+    val createdAt: String,
+    val deepLink: String = ""
 )
 
 object PlatformRepository {
@@ -382,7 +405,10 @@ object PlatformRepository {
                 status = o.optString("status", "available"),
                 regoExpiry = o.str("rego_expiry"),
                 nextServiceDate = o.str("next_service_date"),
-                notes = o.optString("notes", "")
+                notes = o.optString("notes", ""),
+                truckCategory = o.optString("truck_category", ""),
+                insuranceExpiry = o.str("insurance_expiry"),
+                outOfServiceReason = o.optString("out_of_service_reason", "")
             )
         }
         val lArr = root.optJSONArray("logs") ?: JSONArray()
@@ -396,7 +422,9 @@ object PlatformRepository {
                 cost = o.str("cost"),
                 odometer = if (o.isNull("odometer")) null else o.optInt("odometer"),
                 vendor = o.optString("vendor", ""),
-                notes = o.optString("notes", "")
+                notes = o.optString("notes", ""),
+                inspectionPassed = if (o.isNull("inspection_passed")) null else o.optBoolean("inspection_passed"),
+                nextDueDate = o.str("next_due_date")
             )
         }
         val aArr = root.optJSONArray("alerts") ?: JSONArray()
@@ -411,7 +439,25 @@ object PlatformRepository {
             val titles = o.getJSONArray("titles")
             FleetOverlap(o.getString("vehicleId"), o.getString("vehicleName"), jIds.getString(0) to jIds.getString(1), titles.getString(0) to titles.getString(1))
         }
-        FleetSnapshot(vehicles, logs, alerts, overlaps)
+        val uArr = root.optJSONArray("utilisation") ?: JSONArray()
+        val utilisation = List(uArr.length()) { i ->
+            val o = uArr.getJSONObject(i)
+            FleetUtilisationRecord(
+                vehicleId = o.getString("vehicleId"),
+                vehicleName = o.getString("vehicleName"),
+                truckCategory = o.optString("truckCategory", ""),
+                status = o.optString("status", "available"),
+                scheduledJobsCount = o.optInt("scheduledJobsCount", 0),
+                completedJobsCount = o.optInt("completedJobsCount", 0),
+                scheduledHours = o.optDouble("scheduledHours", 0.0),
+                utilisationPercent = o.optInt("utilisationPercent", 0),
+                fuelCost = o.optString("fuelCost", "0.00"),
+                maintenanceCost = o.optString("maintenanceCost", "0.00"),
+                inspectionCount = o.optInt("inspectionCount", 0),
+                lastInspectionOn = o.str("lastInspectionOn")
+            )
+        }
+        FleetSnapshot(vehicles, logs, alerts, overlaps, utilisation, root.optBoolean("trackingConnected", false))
     }
 
     suspend fun saveVehicle(
@@ -423,7 +469,10 @@ object PlatformRepository {
         status: String,
         regoExpiry: String?,
         nextServiceDate: String?,
-        notes: String
+        notes: String,
+        truckCategory: String = "",
+        insuranceExpiry: String? = null,
+        outOfServiceReason: String = ""
     ): ApiResult<String> = ApiClient.post(
         "/api/fleet",
         JSONObject()
@@ -437,6 +486,11 @@ object PlatformRepository {
             .put("regoExpiry", regoExpiry?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             .put("nextServiceDate", nextServiceDate?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
             .put("notes", notes)
+            .apply {
+                if (truckCategory.isNotBlank()) put("truckCategory", truckCategory)
+                if (!insuranceExpiry.isNullOrBlank()) put("insuranceExpiry", insuranceExpiry)
+                if (outOfServiceReason.isNotBlank()) put("outOfServiceReason", outOfServiceReason)
+            }
     ) { JSONObject(it).getString("id") }
 
     suspend fun addVehicleLog(
@@ -446,7 +500,9 @@ object PlatformRepository {
         cost: String?,
         odometer: Int?,
         vendor: String,
-        notes: String
+        notes: String,
+        inspectionPassed: Boolean? = null,
+        nextDueDate: String? = null
     ): ApiResult<String> = ApiClient.post(
         "/api/fleet",
         JSONObject()
@@ -458,6 +514,10 @@ object PlatformRepository {
             .put("odometer", odometer ?: JSONObject.NULL)
             .put("vendor", vendor)
             .put("notes", notes)
+            .apply {
+                if (inspectionPassed != null) put("inspectionPassed", inspectionPassed)
+                if (!nextDueDate.isNullOrBlank()) put("nextDueDate", nextDueDate)
+            }
     ) { JSONObject(it).getString("id") }
 
     suspend fun fetchRateCards(): ApiResult<List<RateCard>> = ApiClient.get("/api/rate-cards") { text ->
@@ -833,10 +893,21 @@ object PlatformRepository {
                 jobId = o.str("job_id"),
                 invoiceId = o.str("invoice_id"),
                 readAt = o.str("read_at"),
-                createdAt = o.getString("created_at")
+                createdAt = o.getString("created_at"),
+                deepLink = o.optString("deep_link", "")
             )
         }
     }
+
+    suspend fun registerDevice(pushToken: String, platform: String = "android", gmsAvailable: Boolean? = null): ApiResult<Boolean> =
+        ApiClient.post(
+            "/api/jobs/notifications",
+            JSONObject()
+                .put("action", "register_device")
+                .put("pushToken", pushToken)
+                .put("platform", platform)
+                .apply { if (gmsAvailable != null) put("gmsAvailable", gmsAvailable) }
+        ) { true }
 
     suspend fun generateNotifications(): ApiResult<Int> =
         ApiClient.post("/api/jobs/notifications", JSONObject().put("action", "generate")) {

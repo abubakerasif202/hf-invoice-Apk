@@ -53,10 +53,12 @@ open class InvoiceApiRepository {
             invoiceId: String,
             date: String,
             reference: String,
-            identicalPaymentReason: String? = null
+            identicalPaymentReason: String? = null,
+            requestId: String? = null
         ): JSONObject = JSONObject()
             .put("action", "paid")
             .put("id", invoiceId)
+            .apply { if (!requestId.isNullOrBlank()) put("requestId", requestId) }
             .put("data", JSONObject().put("date", date).put("reference", reference).put("notes", ""))
             .putIdenticalPaymentReason(identicalPaymentReason)
 
@@ -361,9 +363,10 @@ open class InvoiceApiRepository {
         invoiceId: String,
         date: String,
         reference: String,
-        identicalPaymentReason: String? = null
+        identicalPaymentReason: String? = null,
+        requestId: String? = null
     ): InvoiceRepositoryResult<String> =
-        postManagePayload(buildMarkPaidPayload(invoiceId, date, reference, identicalPaymentReason))
+        postManagePayload(buildMarkPaidPayload(invoiceId, date, reference, identicalPaymentReason, requestId))
 
     suspend fun voidInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
         postManagePayload(JSONObject().put("action", "void").put("id", invoiceId))
