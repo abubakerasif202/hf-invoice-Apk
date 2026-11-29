@@ -12,7 +12,21 @@ $ErrorActionPreference = 'Stop'
 $serial = 'DUM0219504000380'
 $package = 'com.hfremovalsadelaide.invoices'
 $certificate = 'cbf41361728b002f46a4b5b88c368411b86055af9c36acdd4b82f65e0e002d91'
-$apkPath = (Get-Item -LiteralPath $Apk).FullName
+$sourceApk = (Get-Item -LiteralPath $Apk).FullName
+
+# v2.4.3 advisory A1: verify and install the SAME bytes. The candidate is copied into a private staging folder and held
+# open with read-only sharing until the script exits, so nothing can replace or edit it between the signer, version and
+# checksum checks and `adb install`. Every check below runs on the staged copy only.
+$stagingFolder = Join-Path ([IO.Path]::GetTempPath()) ('hf-apk-' + [Guid]::NewGuid().ToString('N'))
+New-Item -Path $stagingFolder -ItemType Directory | Out-Null
+$apkPath = Join-Path $stagingFolder 'candidate.apk'
+Copy-Item -LiteralPath $sourceApk -Destination $apkPath
+$apkLock = [IO.File]::Open($apkPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+function Remove-StagedApk {
+    if ($script:apkLock) { $script:apkLock.Dispose(); $script:apkLock = $null }
+    Remove-Item -LiteralPath $script:stagingFolder -Recurse -Force -ErrorAction SilentlyContinue
+}
+trap { Remove-StagedApk; break }
 $adb = Join-Path $SdkRoot 'platform-tools\adb.exe'
 $apksigner = Join-Path $SdkRoot 'build-tools\36.0.0\apksigner.bat'
 $aapt = Join-Path $SdkRoot 'build-tools\36.0.0\aapt.exe'
@@ -77,14 +91,16 @@ try {
 }
 function Assert-BackendCompatibility {
     $compatibility = Invoke-RestMethod -Uri 'https://hf-invoice-generator.vercel.app/api/release-compatibility' -TimeoutSec 15 -MaximumRedirection 0
-    if ($compatibility.androidContract -lt 9 -or $compatibility.revision -cne $BackendRevision) {
+    if ($compatibility.androidContract -lt $ExpectedVersionCode -or $compatibility.revision -cne $BackendRevision) {
         throw 'Deployed backend revision or Android compatibility contract differs from the approved release.'
     }
 }
 Assert-BackendCompatibility
 $checksum = (Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$sourceChecksum = (Get-FileHash -LiteralPath $sourceApk -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($sourceChecksum -cne $checksum) { throw 'The source APK changed while it was being staged.' }
 Write-Output "Preflight passed for $serial. Installed=$($before.Version) firstInstallTime=$($before.FirstInstall) replacement=$replacement signer=$certificate APK_SHA256=$checksum"
-if (!$Install -or !$PSCmdlet.ShouldProcess("$serial / $package", "Install in place with versionCode $replacement")) { return }
+if (!$Install -or !$PSCmdlet.ShouldProcess("$serial / $package", "Install in place with versionCode $replacement")) { Remove-StagedApk; return }
 Assert-BackendCompatibility
 $current = Read-InstalledState
 if ($current.Version -ne $before.Version -or $current.FirstInstall -ne $before.FirstInstall -or $current.Path -ne $before.Path) {
@@ -104,4 +120,5 @@ $component = ($launch -split '\r?\n' | Select-Object -Last 1).Trim()
 if (!$component.StartsWith("$package/")) { throw 'Could not resolve the production launcher activity.' }
 $result = Invoke-Huawei @('shell','am','start','-W','-n',$component)
 if ($result -notmatch '(?m)^Status: ok\s*$') { throw 'Production application did not launch successfully.' }
+Remove-StagedApk
 Write-Output "In-place update verified. versionCode=$($after.Version) firstInstallTime=$($after.FirstInstall). Verify the signed-in screen on the Huawei."

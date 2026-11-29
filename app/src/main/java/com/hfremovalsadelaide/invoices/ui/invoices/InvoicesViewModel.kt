@@ -7,6 +7,7 @@ import com.hfremovalsadelaide.invoices.R
 import com.hfremovalsadelaide.invoices.data.CreateInvoiceLineItem
 import com.hfremovalsadelaide.invoices.data.CreateInvoiceRequest
 import com.hfremovalsadelaide.invoices.data.CustomerSummary
+import com.hfremovalsadelaide.invoices.data.IdenticalPayment
 import com.hfremovalsadelaide.invoices.data.InvoiceApiRepository
 import com.hfremovalsadelaide.invoices.data.InvoiceRepositoryResult
 import com.hfremovalsadelaide.invoices.data.InvoiceStatus
@@ -94,7 +95,8 @@ data class InvoicesUiState(
     val selectedInvoice: InvoiceSummary? = null,
     val actionBusy: Boolean = false,
     val paymentError: String? = null,
-    val actionMessage: String? = null
+    val actionMessage: String? = null,
+    val identicalPaymentReview: IdenticalPaymentReview? = null
 ) {
     val allInvoices: List<InvoiceSummary>
         get() = (loadState as? InvoicesLoadState.Loaded)?.invoices.orEmpty()
@@ -139,6 +141,15 @@ sealed interface InvoicesEvent {
 
     data object RequireSignIn : InvoicesEvent
 }
+
+enum class IdenticalPaymentKind { RECORD_PAYMENT, MARK_PAID }
+
+/** The server refused a payment identical to one already recorded; staff must confirm it with a reason. */
+data class IdenticalPaymentReview(
+    val invoiceId: String,
+    val kind: IdenticalPaymentKind,
+    val message: String
+)
 
 internal data class PaymentIntent(
     val invoiceId: String,
@@ -185,9 +196,18 @@ class InvoicesViewModel internal constructor(
     private val _uiState = MutableStateFlow(InvoicesUiState())
     val uiState: StateFlow<InvoicesUiState> = _uiState.asStateFlow()
 
+    /** The action awaiting staff confirmation of an identical payment; resent unchanged with the reason. */
+    private sealed interface ReviewTarget {
+        data class Payment(val payment: PaymentIntent) : ReviewTarget
+        data class MarkPaid(val invoiceId: String, val date: String, val reference: String) : ReviewTarget
+    }
+
+    private var reviewTarget: ReviewTarget? = null
+
     fun resetAccountState() {
         viewModelScope.coroutineContext.cancelChildren()
         pendingPayments.clear()
+        reviewTarget = null
         _uiState.value = InvoicesUiState()
     }
 
@@ -269,7 +289,10 @@ class InvoicesViewModel internal constructor(
     }
 
     fun selectInvoice(invoice: InvoiceSummary?) {
-        _uiState.update { it.copy(selectedInvoice = invoice) }
+        if (invoice == null) reviewTarget = null
+        _uiState.update {
+            if (invoice == null) it.copy(selectedInvoice = null, identicalPaymentReview = null) else it.copy(selectedInvoice = invoice)
+        }
     }
 
     fun consumeActionMessage() {
@@ -289,9 +312,15 @@ class InvoicesViewModel internal constructor(
         }
 
         val payment = PaymentIntent(invoiceId, value.stripTrailingZeros().toPlainString(), date.trim(), reference.trim(), notes.trim())
-        runInvoiceAction("Payment recorded", paymentDialog = true) {
+        submitPayment(payment, identicalPaymentReason = null)
+    }
+
+    private fun submitPayment(payment: PaymentIntent, identicalPaymentReason: String?) {
+        runInvoiceAction("Payment recorded", paymentDialog = true, reviewTarget = ReviewTarget.Payment(payment)) {
+            // The pending ID is reused on the confirmation retry and only released once the server records it.
             val result = repository.recordPayment(
-                payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes, pendingPayments.idFor(payment)
+                payment.invoiceId, payment.amount, payment.date, payment.reference, payment.notes,
+                pendingPayments.idFor(payment), identicalPaymentReason
             )
             if (result is InvoiceRepositoryResult.Success) pendingPayments.confirm(payment)
             result
@@ -299,9 +328,29 @@ class InvoicesViewModel internal constructor(
     }
 
     fun markPaid(invoiceId: String, date: String, reference: String) {
-        runInvoiceAction("Invoice marked Paid") {
-            repository.markPaid(invoiceId, date.trim(), reference.trim())
+        submitMarkPaid(ReviewTarget.MarkPaid(invoiceId, date.trim(), reference.trim()), identicalPaymentReason = null)
+    }
+
+    private fun submitMarkPaid(target: ReviewTarget.MarkPaid, identicalPaymentReason: String?) {
+        // A failed confirmation is shown inside the review dialog, so it uses the dialog error slot.
+        runInvoiceAction("Invoice marked Paid", paymentDialog = identicalPaymentReason != null, reviewTarget = target) {
+            repository.markPaid(target.invoiceId, target.date, target.reference, identicalPaymentReason)
         }
+    }
+
+    /** Resends the reviewed payment with the staff reason; ignored unless the trimmed reason has 8-500 characters. */
+    fun confirmIdenticalPayment(reason: String) {
+        val normalised = IdenticalPayment.normaliseReason(reason) ?: return
+        when (val target = reviewTarget) {
+            is ReviewTarget.Payment -> submitPayment(target.payment, normalised)
+            is ReviewTarget.MarkPaid -> submitMarkPaid(target, normalised)
+            null -> Unit
+        }
+    }
+
+    fun cancelIdenticalPaymentReview() {
+        reviewTarget = null
+        _uiState.update { it.copy(identicalPaymentReview = null, paymentError = null) }
     }
 
     fun voidInvoice(invoiceId: String) {
@@ -319,6 +368,7 @@ class InvoicesViewModel internal constructor(
     private fun runInvoiceAction(
         okMsg: String,
         paymentDialog: Boolean = false,
+        reviewTarget: ReviewTarget? = null,
         call: suspend () -> InvoiceRepositoryResult<String>
     ) {
         if (_uiState.value.actionBusy) return
@@ -326,8 +376,28 @@ class InvoicesViewModel internal constructor(
             _uiState.update { it.copy(actionBusy = true, paymentError = null) }
             when (val res = call()) {
                 is InvoiceRepositoryResult.Success -> {
-                    _uiState.update { it.copy(actionBusy = false, actionMessage = okMsg, selectedInvoice = null) }
+                    this@InvoicesViewModel.reviewTarget = null
+                    _uiState.update {
+                        it.copy(actionBusy = false, actionMessage = okMsg, selectedInvoice = null, identicalPaymentReview = null)
+                    }
                     loadInvoices(isPullRefresh = true)
+                }
+                is InvoiceRepositoryResult.ServerError if res.requiresIdenticalPaymentReview && reviewTarget != null -> {
+                    this@InvoicesViewModel.reviewTarget = reviewTarget
+                    val invoiceId = when (reviewTarget) {
+                        is ReviewTarget.Payment -> reviewTarget.payment.invoiceId
+                        is ReviewTarget.MarkPaid -> reviewTarget.invoiceId
+                    }
+                    val kind = if (reviewTarget is ReviewTarget.Payment) IdenticalPaymentKind.RECORD_PAYMENT else IdenticalPaymentKind.MARK_PAID
+                    _uiState.update {
+                        it.copy(
+                            actionBusy = false,
+                            paymentError = null,
+                            identicalPaymentReview = IdenticalPaymentReview(
+                                invoiceId, kind, res.message ?: "A payment with this date, amount and reference is already recorded."
+                            )
+                        )
+                    }
                 }
                 InvoiceRepositoryResult.AuthRequired -> {
                     _uiState.update { it.copy(actionBusy = false) }

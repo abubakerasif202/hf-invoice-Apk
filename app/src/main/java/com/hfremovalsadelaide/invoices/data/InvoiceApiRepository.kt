@@ -1,6 +1,7 @@
 package com.hfremovalsadelaide.invoices.data
 
 import android.webkit.CookieManager
+import com.hfremovalsadelaide.invoices.network.ApiClient
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +22,7 @@ import javax.net.ssl.HttpsURLConnection
  * session cookie stored in WebView's CookieManager. Cookies are never logged or persisted outside
  * WebView's CookieManager.
  */
-class InvoiceApiRepository {
+open class InvoiceApiRepository {
 
     companion object {
         const val MANAGE_ENDPOINT = "${TrustedOriginPolicy.PRODUCTION_URL}/api/manage"
@@ -34,7 +35,8 @@ class InvoiceApiRepository {
             date: String,
             reference: String,
             notes: String,
-            requestId: String
+            requestId: String,
+            identicalPaymentReason: String? = null
         ): JSONObject = JSONObject()
             .put("action", "payment")
             .put("id", invoiceId)
@@ -45,6 +47,24 @@ class InvoiceApiRepository {
                 JSONObject().put("amount", amount).put("date", date).put("reference", reference)
                     .put("notes", notes)
             )
+            .putIdenticalPaymentReason(identicalPaymentReason)
+
+        internal fun buildMarkPaidPayload(
+            invoiceId: String,
+            date: String,
+            reference: String,
+            identicalPaymentReason: String? = null
+        ): JSONObject = JSONObject()
+            .put("action", "paid")
+            .put("id", invoiceId)
+            .put("data", JSONObject().put("date", date).put("reference", reference).put("notes", ""))
+            .putIdenticalPaymentReason(identicalPaymentReason)
+
+        /** The server reads the staff confirmation from the top level only; blank means no confirmation. */
+        private fun JSONObject.putIdenticalPaymentReason(reason: String?): JSONObject {
+            val trimmed = reason?.trim().orEmpty()
+            return if (trimmed.isEmpty()) this else put("identicalPaymentReason", trimmed)
+        }
 
         /**
          * Parses the JSON response returned by GET /api/manage into structured domain models.
@@ -266,7 +286,7 @@ class InvoiceApiRepository {
         }
     }
 
-    suspend fun fetchInvoices(): InvoiceRepositoryResult<InvoicesSnapshot> =
+    open suspend fun fetchInvoices(): InvoiceRepositoryResult<InvoicesSnapshot> =
         withContext(Dispatchers.IO) {
             if (!TrustedOriginPolicy.isTrustedOrigin(MANAGE_ENDPOINT)) {
                 return@withContext InvoiceRepositoryResult.NetworkError
@@ -308,9 +328,9 @@ class InvoiceApiRepository {
                     }
 
                     else -> {
-                        val errBody = connection.errorStream?.let { readStreamText(it) }
-                        val errMsg = extractErrorMessage(errBody)
-                        InvoiceRepositoryResult.ServerError(errMsg)
+                        val errBody = runCatching { connection.errorStream?.let { readStreamText(it) } }.getOrNull()
+                        val parsed = ApiClient.parseErrorBody(errBody)
+                        InvoiceRepositoryResult.ServerError(parsed?.message, parsed?.code)
                     }
                 }
             } catch (_: Exception) {
@@ -325,24 +345,25 @@ class InvoiceApiRepository {
         config: WorkspaceCompanyConfig
     ): InvoiceRepositoryResult<String> = postManagePayload(buildCreateInvoicePayload(request, config))
 
-    suspend fun recordPayment(
+    open suspend fun recordPayment(
         invoiceId: String,
         amount: String,
         date: String,
         reference: String,
         notes: String,
-        requestId: String
+        requestId: String,
+        identicalPaymentReason: String? = null
     ): InvoiceRepositoryResult<String> = postManagePayload(
-        buildRecordPaymentPayload(invoiceId, amount, date, reference, notes, requestId)
+        buildRecordPaymentPayload(invoiceId, amount, date, reference, notes, requestId, identicalPaymentReason)
     )
 
-    suspend fun markPaid(invoiceId: String, date: String, reference: String): InvoiceRepositoryResult<String> =
-        postManagePayload(
-            JSONObject()
-                .put("action", "paid")
-                .put("id", invoiceId)
-                .put("data", JSONObject().put("date", date).put("reference", reference).put("notes", ""))
-        )
+    open suspend fun markPaid(
+        invoiceId: String,
+        date: String,
+        reference: String,
+        identicalPaymentReason: String? = null
+    ): InvoiceRepositoryResult<String> =
+        postManagePayload(buildMarkPaidPayload(invoiceId, date, reference, identicalPaymentReason))
 
     suspend fun voidInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
         postManagePayload(JSONObject().put("action", "void").put("id", invoiceId))
@@ -403,9 +424,9 @@ class InvoiceApiRepository {
                     }
 
                     else -> {
-                        val errBody = connection.errorStream?.let { readStreamText(it) }
-                        val errMsg = extractErrorMessage(errBody)
-                        InvoiceRepositoryResult.ServerError(errMsg)
+                        val errBody = runCatching { connection.errorStream?.let { readStreamText(it) } }.getOrNull()
+                        val parsed = ApiClient.parseErrorBody(errBody)
+                        InvoiceRepositoryResult.ServerError(parsed?.message, parsed?.code)
                     }
                 }
             } catch (_: Exception) {
@@ -419,10 +440,4 @@ class InvoiceApiRepository {
         return BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { it.readText() }
     }
 
-    private fun extractErrorMessage(raw: String?): String? {
-        if (raw.isNullOrBlank()) return null
-        return runCatching {
-            JSONObject(raw).optString("error", "").takeIf { it.isNotBlank() }
-        }.getOrNull()
-    }
 }

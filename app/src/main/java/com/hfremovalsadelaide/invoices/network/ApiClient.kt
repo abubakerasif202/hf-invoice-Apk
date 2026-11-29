@@ -18,8 +18,19 @@ sealed interface ApiResult<out T> {
     data object AuthRequired : ApiResult<Nothing>
     data class Forbidden(val message: String) : ApiResult<Nothing>
     data class NetworkError(val message: String = "No connection. Check your internet and try again.") : ApiResult<Nothing>
-    data class ServerError(val code: Int, val message: String) : ApiResult<Nothing>
+    /** [errorCode] is the server's machine-readable `code` field, when the error body carries one. */
+    data class ServerError(val code: Int, val message: String, val errorCode: String? = null) : ApiResult<Nothing>
+
+    /** True for the HTTP 409 that asks staff to confirm a payment identical to one already recorded. */
+    fun requiresIdenticalPaymentReview(): Boolean =
+        this is ServerError && code == HttpURLConnection.HTTP_CONFLICT && errorCode == IDENTICAL_PAYMENT_REVIEW_CODE
 }
+
+/** Server error code for a payment identical (date, amount, reference) to one already on the invoice. */
+const val IDENTICAL_PAYMENT_REVIEW_CODE = "identical_payment_review_required"
+
+/** The `{"error": ..., "code": ...}` body the backend returns with a failed request. */
+data class ServerErrorBody(val message: String?, val code: String?)
 
 object ApiClient {
     const val BASE_URL = TrustedOriginPolicy.PRODUCTION_URL
@@ -107,8 +118,8 @@ object ApiClient {
                     ApiResult.Success(parse(text))
                 }
                 else -> {
-                    val err = readError(connection) ?: "Request failed ($code)."
-                    ApiResult.ServerError(code, err)
+                    val body = readErrorBody(connection)
+                    ApiResult.ServerError(code, body?.message ?: "Request failed ($code).", body?.code)
                 }
             }
         } catch (e: CancellationException) {
@@ -130,10 +141,22 @@ object ApiClient {
         }
     }
 
-    private fun readError(connection: HttpsURLConnection): String? {
+    private fun readError(connection: HttpsURLConnection): String? = readErrorBody(connection)?.message
+
+    private fun readErrorBody(connection: HttpsURLConnection): ServerErrorBody? {
         val raw = runCatching {
             connection.errorStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
-        }.getOrNull() ?: return null
-        return runCatching { JSONObject(raw).optString("error", "").takeIf { it.isNotBlank() } }.getOrNull()
+        }.getOrNull()
+        return parseErrorBody(raw)
+    }
+
+    /** Parses a JSON error body; null when it is missing or not JSON. Blank fields become null. */
+    fun parseErrorBody(raw: String?): ServerErrorBody? {
+        if (raw.isNullOrBlank()) return null
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return ServerErrorBody(
+            message = json.optString("error", "").takeIf { it.isNotBlank() },
+            code = json.optString("code", "").takeIf { it.isNotBlank() }
+        )
     }
 }

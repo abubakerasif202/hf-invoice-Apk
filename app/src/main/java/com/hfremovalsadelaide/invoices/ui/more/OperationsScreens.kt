@@ -47,12 +47,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
+import com.hfremovalsadelaide.invoices.data.EnquiryAttachmentRecord
+import com.hfremovalsadelaide.invoices.data.EnquiryCategories
 import com.hfremovalsadelaide.invoices.data.EnquiryContact
+import com.hfremovalsadelaide.invoices.data.EnquiryConversationRecord
+import com.hfremovalsadelaide.invoices.data.GmailEnquiryRecord
+import com.hfremovalsadelaide.invoices.data.OperationsRepository
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
 import com.hfremovalsadelaide.invoices.data.OpenInvoiceShort
@@ -62,6 +69,7 @@ import com.hfremovalsadelaide.invoices.ui.PlatformViewModel
 import com.hfremovalsadelaide.invoices.ui.components.EmptyStateCard
 import com.hfremovalsadelaide.invoices.ui.components.HfSectionCard
 import com.hfremovalsadelaide.invoices.ui.components.StatusBadge
+import com.hfremovalsadelaide.invoices.ui.invoices.IdenticalPaymentReviewDialog
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import java.time.LocalDate
@@ -210,90 +218,154 @@ internal fun SubcontractorPortalScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
+internal fun EnquiryInboxScreen(
+    state: PlatformUiState,
+    vm: PlatformViewModel,
+    onDownloadDocument: (url: String, mimeType: String) -> Unit = { _, _ -> }
+) {
     val canWrite = state.user?.can("crm.manage") == true
     val snap = state.enquiries
+    val filter = state.enquiryFilter
     var showImport by remember { mutableStateOf(false) }
+    var search by remember(filter.search) { mutableStateOf(filter.search) }
 
     Column(Modifier.fillMaxSize().testTag("enquiry_inbox_screen")) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (canWrite) {
-                Button(
-                    onClick = { showImport = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
-                    Text("Import Email Enquiry")
-                }
-                OutlinedButton(onClick = { vm.syncGmailEnquiries() }) {
-                    Text(if (snap?.gmailConfigured == true) "Sync Gmail (Read-Only)" else "Check Gmail Inbox")
-                }
-            }
-        }
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item {
-                HfSectionCard(title = "Untrusted Input Policy") {
+                HfSectionCard(title = "Gmail (read-only)") {
+                    val sync = snap?.sync
+                    when {
+                        snap == null -> Text("Loading…", style = MaterialTheme.typography.bodySmall)
+                        !snap.gmailConfigured -> Text(
+                            "Gmail is not connected: ${snap.configIssue ?: "not configured"}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
+                        )
+                        else -> {
+                            Text("Mailbox: ${sync?.mailbox.orEmpty()}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Last successful sync: ${sync?.lastSyncedAt?.let(::shortDateTime) ?: "never"}" +
+                                    if (sync?.running == true) " · syncing now" else "",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            sync?.importAfter?.let { Text("Importing mail from $it onwards.", style = MaterialTheme.typography.labelSmall) }
+                            sync?.lastError?.let { Text("Last problem: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
                     Text(
-                        "Incoming email enquiries are parsed as untrusted plain text. Staff review is required before creating any quotation; no automatic replies are sent.",
-                        style = MaterialTheme.typography.bodySmall
+                        "Emails are untrusted text. Nothing is sent to customers automatically.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (canWrite) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { vm.syncGmailEnquiries() },
+                                enabled = !state.loadingModule && snap?.gmailConfigured == true && snap.sync?.running != true,
+                                colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
+                                modifier = Modifier.testTag("enquiry_refresh")
+                            ) { Text("Refresh") }
+                            OutlinedButton(onClick = { vm.verifyGmailConnection() }, enabled = !state.loadingModule && snap?.gmailConfigured == true) {
+                                Text("Check connection")
+                            }
+                            OutlinedButton(onClick = { showImport = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Paste email")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                val summary = snap?.summary
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = filter.view == "all" && filter.priority.isBlank(), onClick = {
+                        vm.setEnquiryFilter(filter.copy(view = "all", priority = ""))
+                    }, label = { Text("Awaiting review ${summary?.pending ?: ""}".trim()) })
+                    FilterChip(selected = filter.priority == "urgent", onClick = {
+                        vm.setEnquiryFilter(filter.copy(view = "all", priority = if (filter.priority == "urgent") "" else "urgent"))
+                    }, label = { Text("Urgent ${summary?.urgent ?: ""}".trim()) })
+                    FilterChip(selected = filter.view == "unanswered", onClick = {
+                        vm.setEnquiryFilter(filter.copy(view = if (filter.view == "unanswered") "all" else "unanswered"))
+                    }, label = { Text("Unanswered ${summary?.unanswered ?: ""}".trim()) }, modifier = Modifier.testTag("enquiry_filter_unanswered"))
+                    FilterChip(selected = filter.view == "follow_up", onClick = {
+                        vm.setEnquiryFilter(filter.copy(view = if (filter.view == "follow_up") "all" else "follow_up"))
+                    }, label = { Text("Follow-ups due ${summary?.followUpDue ?: ""}".trim()) })
+                }
+            }
+            item {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it.take(100) },
+                    label = { Text("Search name, email or text") },
+                    singleLine = true,
+                    trailingIcon = { TextButton(onClick = { vm.setEnquiryFilter(filter.copy(search = search)) }) { Text("Search") } },
+                    modifier = Modifier.fillMaxWidth().testTag("enquiry_search")
+                )
+            }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EnquiryCategories.LABELS.forEach { (key, label) ->
+                        FilterChip(selected = filter.category == key, onClick = {
+                            vm.setEnquiryFilter(filter.copy(category = if (filter.category == key) "" else key))
+                        }, label = { Text(label) })
+                    }
+                    FilterChip(selected = filter.status.isBlank(), onClick = {
+                        vm.setEnquiryFilter(filter.copy(status = if (filter.status.isBlank()) "pending_review" else ""))
+                    }, label = { Text("Include reviewed") })
                 }
             }
             val list = snap?.enquiries.orEmpty()
             if (list.isEmpty()) {
-                item { EmptyStateCard(Icons.Rounded.MailOutline, "No email enquiries", "Import or sync Gmail enquiries for review.") }
+                item { EmptyStateCard(Icons.Rounded.MailOutline, "No email enquiries", "Nothing matches these filters.") }
             } else {
                 items(list, key = { it.id }) { e ->
                     Card(
+                        onClick = { vm.openEnquiry(e.id) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.testTag("enquiry_card_${e.id}")
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(e.subject.ifBlank { "(No subject)" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                StatusBadge(e.status.replace('_', ' '), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                PriorityBadge(e.priority)
                             }
-                            val sender = when {
-                                e.senderName.isBlank() -> e.senderEmail
-                                e.senderEmail.isBlank() || e.senderName.equals(e.senderEmail, true) -> e.senderName
-                                else -> "${e.senderName} (${e.senderEmail})"
-                            }
-                            Text("From: ${sender.ifBlank { "Unknown sender" }}", style = MaterialTheme.typography.bodySmall)
-                            if (e.parsedPickup.isNotBlank() || e.parsedDelivery.isNotBlank() || e.parsedDate != null) {
-                                Text(
-                                    "Extracted (untrusted): ${e.parsedDate ?: "Date TBC"} · ${e.parsedPickup} → ${e.parsedDelivery}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            Text("From: ${senderLabel(e)} · ${shortDateTime(e.receivedAt)}", style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusBadge(EnquiryCategories.label(e.category), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                                if (e.status != "pending_review") StatusBadge(e.status.replace('_', ' '), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                if (e.attachments.isNotEmpty()) Text("${e.attachments.size} attachment(s)", style = MaterialTheme.typography.labelSmall)
+                                e.followUpAt?.let { Text("Follow up ${shortDateTime(it)}", style = MaterialTheme.typography.labelSmall) }
                             }
                             if (e.rawExcerpt.isNotBlank()) {
-                                Text(e.rawExcerpt.take(260), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (canWrite && e.status == "pending_review") {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { vm.reviewEnquiryCustomer(e.id) },
-                                        enabled = !state.loadingModule,
-                                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
-                                    ) { Text("Review Customer") }
-                                    OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "archived") }) { Text("Archive") }
-                                    OutlinedButton(onClick = { vm.setEnquiryStatus(e.id, "spam") }) { Text("Spam") }
-                                }
+                                Text(e.rawExcerpt.take(200), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    state.enquiryConversation?.let { conversation ->
+        EnquiryDetailDialog(
+            conversation = conversation,
+            canWrite = canWrite,
+            busy = state.loadingModule,
+            onDismiss = vm::closeEnquiry,
+            onOpen = vm::openEnquiry,
+            onReviewCustomer = { vm.closeEnquiry(); vm.reviewEnquiryCustomer(it) },
+            onSetStatus = vm::setEnquiryStatus,
+            onSetCategory = vm::setEnquiryCategory,
+            onSetFollowUp = vm::setEnquiryFollowUp,
+            onOpenAttachment = { id, attachment ->
+                onDownloadDocument(OperationsRepository.attachmentPath(id, attachment), attachment.mimeType)
+            }
+        )
     }
 
     state.enquiryReview?.takeIf { canWrite }?.let { review ->
@@ -314,6 +386,153 @@ internal fun EnquiryInboxScreen(state: PlatformUiState, vm: PlatformViewModel) {
             }
         )
     }
+}
+
+private fun senderLabel(e: GmailEnquiryRecord): String = when {
+    e.senderName.isBlank() -> e.senderEmail
+    e.senderEmail.isBlank() || e.senderName.equals(e.senderEmail, true) -> e.senderName
+    else -> "${e.senderName} (${e.senderEmail})"
+}.ifBlank { "Unknown sender" }
+
+internal fun shortDateTime(iso: String): String = runCatching {
+    java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", java.util.Locale.forLanguageTag("en-AU")))
+}.getOrDefault(iso)
+
+@Composable
+private fun PriorityBadge(priority: String) {
+    val urgent = priority == "urgent" || priority == "high"
+    StatusBadge(
+        priority,
+        if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> "%.1f MB".format(java.util.Locale.ROOT, bytes / 1048576.0)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EnquiryDetailDialog(
+    conversation: EnquiryConversationRecord,
+    canWrite: Boolean,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: (String) -> Unit,
+    onReviewCustomer: (String) -> Unit,
+    onSetStatus: (String, String) -> Unit,
+    onSetCategory: (String, String, String?) -> Unit,
+    onSetFollowUp: (String, String?, String) -> Unit,
+    onOpenAttachment: (String, EnquiryAttachmentRecord) -> Unit
+) {
+    val e = conversation.enquiry
+    val clipboard = LocalClipboardManager.current
+    var reply by remember(e.id) { mutableStateOf(conversation.suggestedReply?.body.orEmpty()) }
+    var followDate by remember(e.id) { mutableStateOf(e.followUpAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toLocalDate().toString() }.getOrNull() }.orEmpty()) }
+    var followNote by remember(e.id) { mutableStateOf(e.followUpNote) }
+    var pickCategory by remember(e.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(e.subject.ifBlank { "(No subject)" }) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).testTag("enquiry_detail"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("From ${senderLabel(e)} · ${shortDateTime(e.receivedAt)}", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusBadge(EnquiryCategories.label(e.category), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                    PriorityBadge(e.priority)
+                    e.confidence?.let { Text("confidence ${(it * 100).toInt()}%" + if (e.staffCorrected) " · corrected" else "", style = MaterialTheme.typography.labelSmall) }
+                }
+                if (canWrite) TextButton(onClick = { pickCategory = !pickCategory }) { Text(if (pickCategory) "Hide category options" else "Correct category or priority") }
+                if (pickCategory) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EnquiryCategories.LABELS.forEach { (key, label) ->
+                            FilterChip(selected = e.category == key, enabled = !busy, onClick = { onSetCategory(e.id, key, null) }, label = { Text(label) })
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EnquiryCategories.PRIORITIES.forEach { p ->
+                            FilterChip(selected = e.priority == p, enabled = !busy, onClick = { onSetCategory(e.id, e.category, p) }, label = { Text(p) })
+                        }
+                    }
+                }
+                Text("Extracted details (unverified)", fontWeight = FontWeight.SemiBold)
+                val d = e.details
+                listOf(
+                    "Customer" to listOf(e.parsedName, e.parsedPhone).filter { it.isNotBlank() }.joinToString(" · "),
+                    "Moving dates" to d.movingDates.joinToString(", "),
+                    "Pickup" to e.parsedPickup,
+                    "Delivery" to e.parsedDelivery,
+                    "Property" to d.propertySize,
+                    "Inventory" to d.inventory.joinToString(", "),
+                    "Access" to d.accessRestrictions.joinToString(", "),
+                    "Services" to d.requestedServices.joinToString(", ")
+                ).forEach { (label, value) -> Text("$label: ${value.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall) }
+                if (e.attachments.isNotEmpty()) {
+                    Text("Attachments", fontWeight = FontWeight.SemiBold)
+                    e.attachments.forEach { a ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${a.filename} (${formatSize(a.size)})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            if (canWrite && a.isPdf) TextButton(onClick = { onOpenAttachment(e.id, a) }) { Text("Open") }
+                        }
+                    }
+                    if (e.attachments.any { !it.isPdf }) Text("Photos and other files open from the web workspace.", style = MaterialTheme.typography.labelSmall)
+                }
+                Text("Conversation (${conversation.thread.size})", fontWeight = FontWeight.SemiBold)
+                conversation.thread.forEach { m ->
+                    Card(border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.padding(8.dp)) {
+                            Text("${senderLabel(m)} · ${shortDateTime(m.receivedAt)}", style = MaterialTheme.typography.labelSmall)
+                            Text(m.rawExcerpt.take(1500), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (conversation.related.isNotEmpty()) {
+                    Text("Earlier enquiries from this sender", fontWeight = FontWeight.SemiBold)
+                    conversation.related.forEach { r ->
+                        TextButton(onClick = { onOpen(r.id) }) { Text("${r.subject.ifBlank { "(No subject)" }} · ${shortDateTime(r.receivedAt)}") }
+                    }
+                }
+                if (canWrite && e.status == "pending_review") {
+                    conversation.suggestedReply?.let { suggestion ->
+                        Text("Suggested reply (you send it yourself)", fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(value = reply, onValueChange = { reply = it }, minLines = 5, modifier = Modifier.fillMaxWidth().testTag("enquiry_reply"))
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(reply)) }) { Text("Copy reply") }
+                        if (suggestion.missingInformation.isNotEmpty()) {
+                            Text("Asks for: " + suggestion.missingInformation.joinToString("; "), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Text("Follow-up reminder", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(value = followDate, onValueChange = { followDate = it.take(10) }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
+                    OutlinedTextField(value = followNote, onValueChange = { followNote = it.take(500) }, label = { Text("Note") })
+                    val parsedDate = runCatching { LocalDate.parse(followDate) }.getOrNull()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = !busy && parsedDate != null, onClick = {
+                            val at = parsedDate!!.atTime(9, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toString()
+                            onSetFollowUp(e.id, at, followNote)
+                        }) { Text("Save reminder") }
+                        if (e.followUpAt != null) OutlinedButton(enabled = !busy, onClick = { onSetFollowUp(e.id, null, "") }) { Text("Clear") }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onReviewCustomer(e.id) },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
+                        ) { Text("Review customer & quote") }
+                        OutlinedButton(enabled = !busy, onClick = { onSetStatus(e.id, "archived") }) { Text("Archive") }
+                        OutlinedButton(enabled = !busy, onClick = { onSetStatus(e.id, "spam") }) { Text("Spam") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 @Composable
@@ -573,6 +792,18 @@ internal fun ReconciliationScreen(state: PlatformUiState, vm: PlatformViewModel)
                 matchEntryId = null
                 vm.matchBankEntryToInvoice(matchEntry.id, it.id)
             }
+        )
+    }
+
+    state.bankMatchReview?.takeIf { canWrite }?.let { review ->
+        val invoiceNumber = rec?.openInvoices?.firstOrNull { it.id == review.invoiceId }?.number
+        IdenticalPaymentReviewDialog(
+            title = "Match receipt" + (invoiceNumber?.let { " to $it" } ?: ""),
+            message = review.message,
+            busy = state.bankMatchBusy,
+            error = review.error,
+            onConfirm = vm::confirmBankMatchSeparatePayment,
+            onCancel = vm::cancelBankMatchReview
         )
     }
 
