@@ -36,6 +36,10 @@ import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.data.AssistantBriefingRecord
 import com.hfremovalsadelaide.invoices.data.AssistantItemRecord
 import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
+import com.hfremovalsadelaide.invoices.data.CalendarApplyAction
+import com.hfremovalsadelaide.invoices.data.CalendarDiscrepancyRecord
+import com.hfremovalsadelaide.invoices.data.CalendarReconSnapshot
+import com.hfremovalsadelaide.invoices.data.ComplianceRecord
 import com.hfremovalsadelaide.invoices.data.DocumentCenterEntryRecord
 import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
 import com.hfremovalsadelaide.invoices.data.EnquiryContact
@@ -48,7 +52,11 @@ import com.hfremovalsadelaide.invoices.data.OpenInvoiceShort
 import com.hfremovalsadelaide.invoices.data.PushDeliveryStatusRecord
 import com.hfremovalsadelaide.invoices.data.ReconciliationOverviewRecord
 import com.hfremovalsadelaide.invoices.data.ReconciliationSummaryRecord
+import com.hfremovalsadelaide.invoices.data.SubcontractorJobSummary
+import com.hfremovalsadelaide.invoices.data.SubcontractorOfferSummary
 import com.hfremovalsadelaide.invoices.data.SubcontractorProfileRecord
+import com.hfremovalsadelaide.invoices.data.SubcontractorTimesheetSummary
+import com.hfremovalsadelaide.invoices.data.SubcontractorWorkspaceRecord
 import com.hfremovalsadelaide.invoices.jobs.FakeJobsGateway
 import com.hfremovalsadelaide.invoices.jobs.JobAssignment
 import com.hfremovalsadelaide.invoices.network.ApiResult
@@ -58,6 +66,7 @@ import com.hfremovalsadelaide.invoices.settings.ThemeMode
 import com.hfremovalsadelaide.invoices.ui.invoices.IDENTICAL_PAYMENT_CONFIRM_LABEL
 import com.hfremovalsadelaide.invoices.ui.invoices.IdenticalPaymentReviewDialog
 import com.hfremovalsadelaide.invoices.ui.more.AssistantBriefingScreen
+import com.hfremovalsadelaide.invoices.ui.more.CalendarReconciliationScreen
 import com.hfremovalsadelaide.invoices.ui.more.DocumentCenterScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryInboxScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryCustomerReviewDialog
@@ -130,6 +139,7 @@ class OperationsScreensInstrumentedTest {
     fun subcontractorPortalShowsAcceptAndDeclineForPendingAssignment() {
         val me = user("jobs.read", role = UserRole.SUBCONTRACTOR, id = "staff-sub")
         val job = FakeJobsGateway.fixture().copy(
+            title = "TEST Private Booking Title",
             truck = "TEST 6t",
             serviceDate = "2026-12-02",
             assignmentDetails = listOf(JobAssignment("staff-sub", "TEST Sub", "driver", confirmationStatus = "pending_acceptance"))
@@ -151,6 +161,8 @@ class OperationsScreensInstrumentedTest {
             SubcontractorPortalScreen(state, vm, listOf(job), onOpenJob = {}, onRespondAssignment = { id, d -> responses += id to d }, onDownloadStatementPdf = {})
         }
         rule.onNodeWithText("Status: pending acceptance").assertIsDisplayed()
+        rule.onNodeWithText("TEST Private Booking Title").assertDoesNotExist()
+        rule.onNodeWithText("TEST 6t", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Accept").performClick()
         rule.onNodeWithText("Decline").performClick()
         assertEquals(listOf("fixture-1" to "accept", "fixture-1" to "decline"), responses)
@@ -435,5 +447,77 @@ class OperationsScreensInstrumentedTest {
         rule.onNodeWithText("INV-TEST-1").assertDoesNotExist()
         rule.onNodeWithText("Completion").performClick()
         rule.onNodeWithText("No documents in this category").assertIsDisplayed()
+    }
+
+    @Test
+    fun calendarReconciliationShowsFuzzyReviewSuggestionAndActions() {
+        var state by mutableStateOf(PlatformUiState(
+            checkingSession = false,
+            user = user("calendar.sync", "jobs.assign"),
+            calendarRecon = CalendarReconSnapshot(
+                discrepancies = listOf(
+                    CalendarDiscrepancyRecord(
+                        discrepancyKey = "quote_unlinked:quote-1",
+                        kind = "app_missing_from_calendar",
+                        matchConfidence = "review_suggestion",
+                        summary = "Calendar event TEST Move awaits dispatcher confirmation",
+                        jobId = "job-1",
+                        quoteId = "quote-1",
+                        googleEventId = "ev-qa-1",
+                        evidenceJson = "{\"preferredDate\":\"2026-12-03\"}",
+                        reviewStatus = "pending",
+                        resolutionNote = "",
+                        reviewVersion = "1".repeat(64),
+                        applyAction = CalendarApplyAction.LINK_QUOTE
+                    )
+                ),
+                liveChecked = true,
+                liveError = null
+            )
+        ))
+        val vm = offlineViewModel()
+        captureVariants("v26_calendar_recon") { CalendarReconciliationScreen(state, vm, onOpenJob = {}) }
+        rule.onNodeWithText("Fuzzy Review Suggestion (Unconfirmed)").assertIsDisplayed()
+        rule.onNodeWithText("2026-12-03", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Approve finding").assertIsEnabled()
+        rule.onNodeWithText("Approve and link quote").assertIsEnabled()
+        rule.onNodeWithText("Dismiss").assertIsEnabled()
+        rule.runOnIdle { state = state.copy(user = user("calendar.sync", role = UserRole.DISPATCHER)) }
+        rule.onNodeWithText("Approve finding").assertIsEnabled()
+        rule.onNodeWithText("Approve and link quote").assertDoesNotExist()
+    }
+
+    @Test
+    fun subcontractorWorkspaceMasksRevokedTimesheetsAndShowsOffers() {
+        val me = user("jobs.read", role = UserRole.SUBCONTRACTOR)
+        val profile = SubcontractorProfileRecord(
+            staffId = me.id, companyName = "TEST Carrier Pty Ltd", contactName = "TEST Partner",
+            contactPhone = "0400 000 000", licenceNumber = "LIC-TEST", insuranceProvider = "TEST Cover",
+            insurancePolicy = "POL-1", insuranceExpiry = "2027-06-01", paymentTermsDays = 14
+        )
+        val state = PlatformUiState(
+            checkingSession = false,
+            user = me,
+            subcontractorWorkspace = SubcontractorWorkspaceRecord(
+                profile = profile,
+                approvedHours = 12.0,
+                offers = listOf(SubcontractorOfferSummary("job-offer-1", "TEST Pending Offer", "2026-12-10", "pending_acceptance", "TEST Offer Truck")),
+                upcomingJobs = listOf(SubcontractorJobSummary("job-up-1", "TEST Upcoming Move", "2026-12-11", "scheduled", "Norwood", "Glenelg", "MR 12T", listOf("TEST Partner"))),
+                workHistory = emptyList(),
+                timesheets = listOf(SubcontractorTimesheetSummary("ts-1", "2026-11-28", 240, 0, "approved", "Private Client Address", true)),
+                statements = emptyList(),
+                compliance = listOf(ComplianceRecord("c-1", me.id, "TEST Partner", "public_liability", "PL-123", "2027-06-01", "valid", null)),
+                documents = emptyList()
+            )
+        )
+        val vm = offlineViewModel()
+        captureVariants("v26_subcontractor_workspace") {
+            SubcontractorPortalScreen(state, vm, emptyList(), onOpenJob = {}, onRespondAssignment = { _, _ -> }, onDownloadStatementPdf = {})
+        }
+        rule.onNodeWithText("Job assignment offer").assertIsDisplayed()
+        rule.onNodeWithText("TEST Pending Offer").assertDoesNotExist()
+        rule.onNodeWithText("TEST Offer Truck", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Accept Offer").assertIsEnabled()
+        rule.onNodeWithText("Private Client Address").assertDoesNotExist()
     }
 }

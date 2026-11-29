@@ -333,8 +333,17 @@ class InvoicesViewModel internal constructor(
 
     private fun submitMarkPaid(target: ReviewTarget.MarkPaid, identicalPaymentReason: String?) {
         // A failed confirmation is shown inside the review dialog, so it uses the dialog error slot.
+        val intent = PaymentIntent(target.invoiceId, "__MARK_PAID__", target.date, target.reference, "")
         runInvoiceAction("Invoice marked Paid", paymentDialog = identicalPaymentReason != null, reviewTarget = target) {
-            repository.markPaid(target.invoiceId, target.date, target.reference, identicalPaymentReason)
+            val result = repository.markPaid(
+                target.invoiceId,
+                target.date,
+                target.reference,
+                identicalPaymentReason,
+                pendingPayments.idFor(intent)
+            )
+            if (result is InvoiceRepositoryResult.Success) pendingPayments.confirm(intent)
+            result
         }
     }
 

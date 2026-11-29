@@ -48,7 +48,13 @@ enum class NotificationCategory(val serverKey: String, val label: String) {
     JOB_CONFIRMED("job_confirmed", "Job confirmed"),
     TRUCK_UNAVAILABLE("truck_unavailable", "Truck unavailable or maintenance due"),
     INVOICE_OVERDUE("invoice_overdue", "Invoice overdue"),
-    TIMESHEET_PENDING("timesheet_pending", "Staff timesheets awaiting review")
+    TIMESHEET_PENDING("timesheet_pending", "Staff timesheets awaiting review"),
+    SCHEDULE_CONFLICT("schedule_conflict", "Scheduling conflicts & overlaps"),
+    UNASSIGNED_BOOKING("unassigned_booking", "Unassigned confirmed bookings"),
+    VEHICLE_MAINTENANCE("vehicle_maintenance", "Vehicle maintenance & rego alerts"),
+    COMPLIANCE_EXPIRY("compliance_expiry", "Licence & insurance compliance expiry"),
+    ASSIGNMENT_ACCEPTED("assignment_accepted", "Worker accepted assignment offer"),
+    ASSIGNMENT_REJECTED("assignment_rejected", "Worker declined or assignment rejected")
 }
 
 data class CrewEventItem(

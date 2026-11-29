@@ -6,7 +6,16 @@ import com.hfremovalsadelaide.invoices.auth.AuthRepository
 import com.hfremovalsadelaide.invoices.auth.SessionUser
 import com.hfremovalsadelaide.invoices.auth.UserRole
 import com.hfremovalsadelaide.invoices.data.AnalyticsSnapshot
+import com.hfremovalsadelaide.invoices.data.AllocationRecommendationsRecord
+import com.hfremovalsadelaide.invoices.data.CalendarApplyAction
+import com.hfremovalsadelaide.invoices.data.CalendarDiscrepancyRecord
+import com.hfremovalsadelaide.invoices.data.CalendarReconSnapshot
+import com.hfremovalsadelaide.invoices.data.ComplianceRecord
+import com.hfremovalsadelaide.invoices.data.DispatchBoardSnapshot
 import com.hfremovalsadelaide.invoices.data.IdenticalPayment
+import com.hfremovalsadelaide.invoices.data.OperationalDocumentRecord
+import com.hfremovalsadelaide.invoices.data.SubcontractorWorkspaceRecord
+import com.hfremovalsadelaide.invoices.jobs.JobsApi
 import com.hfremovalsadelaide.invoices.data.AssistantBriefingRecord
 import com.hfremovalsadelaide.invoices.data.AvailabilityEntryRecord
 import com.hfremovalsadelaide.invoices.data.CrmSnapshot
@@ -67,6 +76,7 @@ enum class MoreSection {
     STAFF,
     SUBCONTRACTOR_PORTAL,
     FLEET,
+    CALENDAR_RECON,
     PRICING,
     TIMESHEETS,
     RECONCILIATION,
@@ -120,6 +130,13 @@ data class PlatformUiState(
     val bankMatchReview: BankMatchReview? = null,
     val bankMatchBusy: Boolean = false,
     val documents: List<DocumentCenterEntryRecord> = emptyList(),
+    val dispatchBoard: DispatchBoardSnapshot? = null,
+    val allocationRecs: AllocationRecommendationsRecord? = null,
+    val calendarRecon: CalendarReconSnapshot? = null,
+    val calendarReviewBusy: Boolean = false,
+    val complianceRecords: List<ComplianceRecord> = emptyList(),
+    val fleetDocuments: List<OperationalDocumentRecord> = emptyList(),
+    val subcontractorWorkspace: SubcontractorWorkspaceRecord? = null,
     val loadingModule: Boolean = false,
     val lastInviteOrResetToken: String? = null,
     val portalLinkPreview: String? = null,
@@ -411,7 +428,13 @@ class PlatformViewModel(
             loadEnquiries()
         }
         if (user.can("invoices.read")) loadReconciliation()
-        if (user.role == UserRole.SUBCONTRACTOR) loadSubcontractorSelf()
+        if (user.can("jobs.read")) loadDispatchBoard()
+        if (user.can("calendar.sync")) loadCalendarReconciliation(false)
+        if (user.can("staff.manage") || user.can("jobs.assign")) loadCompliance()
+        if (user.role == UserRole.SUBCONTRACTOR) {
+            loadSubcontractorSelf()
+            loadSubcontractorWorkspace(null)
+        }
         loadAssistant()
         loadDocuments()
         loadTimesheets()
@@ -509,10 +532,28 @@ class PlatformViewModel(
         status: String,
         regoExpiry: String?,
         nextServiceDate: String?,
-        notes: String
+        notes: String,
+        truckCategory: String = "",
+        insuranceExpiry: String? = null,
+        outOfServiceReason: String = ""
     ) = accountScope.launch {
         _state.update { it.copy(loadingModule = true) }
-        when (val res = PlatformRepository.saveVehicle(id, name, registration, vehicleClass, capacityTonnes, status, regoExpiry, nextServiceDate, notes)) {
+        when (
+            val res = PlatformRepository.saveVehicle(
+                id = id,
+                name = name,
+                registration = registration,
+                vehicleClass = vehicleClass,
+                capacityTonnes = capacityTonnes,
+                status = status,
+                regoExpiry = regoExpiry,
+                nextServiceDate = nextServiceDate,
+                notes = notes,
+                truckCategory = truckCategory,
+                insuranceExpiry = insuranceExpiry,
+                outOfServiceReason = outOfServiceReason
+            )
+        ) {
             is ApiResult.Success -> {
                 _state.update { it.copy(loadingModule = false, feedbackMessage = "Vehicle saved") }
                 loadFleet()
@@ -1206,17 +1247,150 @@ class PlatformViewModel(
         if (res is ApiResult.Success) _state.update { it.copy(reconciliation = res.data) }
     }
 
+    private val pendingBankEntryIds = mutableMapOf<String, String>()
+
     fun recordBankEntry(direction: String, occurredOn: String, amount: String, reference: String, counterparty: String, notes: String) =
         accountScope.launch {
+            val key = listOf(direction, occurredOn, amount, reference, counterparty, notes).joinToString("|")
+            val requestId = pendingBankEntryIds.getOrPut(key) { java.util.UUID.randomUUID().toString() }
             _state.update { it.copy(loadingModule = true) }
-            when (val res = OperationsRepository.recordBankEntry(direction, occurredOn, amount, reference, counterparty, notes)) {
+            when (val res = OperationsRepository.recordBankEntry(direction, occurredOn, amount, reference, counterparty, notes, requestId)) {
                 is ApiResult.Success -> {
+                    pendingBankEntryIds.remove(key)
                     _state.update { it.copy(loadingModule = false, feedbackMessage = "Bank entry recorded") }
                     loadReconciliation()
                 }
                 else -> handleMutationFailure(res)
             }
         }
+
+    fun loadDispatchBoard(range: String = "week", suburb: String = "", subcontractorId: String = "") = accountScope.launch {
+        val res = OperationsRepository.fetchDispatchBoard(range, suburb, subcontractorId)
+        if (res is ApiResult.Success) _state.update { it.copy(dispatchBoard = res.data) }
+    }
+
+    fun loadAllocationRecommendations(jobId: String) = accountScope.launch {
+        _state.update { it.copy(loadingModule = true, allocationRecs = null) }
+        when (val res = OperationsRepository.fetchAllocationRecommendations(jobId)) {
+            is ApiResult.Success -> _state.update { it.copy(loadingModule = false, allocationRecs = res.data) }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun clearAllocationRecommendations() {
+        _state.update { it.copy(allocationRecs = null) }
+    }
+
+    fun loadCalendarReconciliation(live: Boolean = true) = accountScope.launch {
+        if (_state.value.calendarReviewBusy) return@launch
+        _state.update { it.copy(calendarReviewBusy = true) }
+        refreshCalendarReconciliation(live)
+    }
+
+    private suspend fun refreshCalendarReconciliation(live: Boolean, feedback: String? = null) {
+        when (val res = OperationsRepository.fetchCalendarReconciliation(live)) {
+            is ApiResult.Success -> _state.update {
+                it.copy(calendarReviewBusy = false, calendarRecon = res.data, feedbackMessage = feedback ?: it.feedbackMessage)
+            }
+            else -> calendarReviewFailed(res)
+        }
+    }
+
+    private fun calendarReviewFailed(res: ApiResult<*>) {
+        _state.update {
+            it.copy(
+                calendarReviewBusy = false,
+                authRequired = res is ApiResult.AuthRequired || it.authRequired,
+                feedbackMessage = mutationFailureMessage(res)
+            )
+        }
+    }
+
+    fun resolveCalendarDiscrepancy(
+        item: CalendarDiscrepancyRecord,
+        decision: String,
+        note: String,
+        applyAction: CalendarApplyAction? = null
+    ) = accountScope.launch {
+        val current = _state.value
+        val snapshot = current.calendarRecon ?: return@launch
+        if (current.calendarReviewBusy || item.reviewVersion == null || item !in snapshot.discrepancies) return@launch
+        _state.update { it.copy(calendarReviewBusy = true) }
+        when (val res = OperationsRepository.resolveCalendarDiscrepancy(item, decision, note, snapshot.liveChecked, applyAction)) {
+            is ApiResult.Success -> {
+                _state.update { state ->
+                    state.copy(calendarRecon = snapshot.copy(discrepancies = snapshot.discrepancies.map {
+                        if (it == item) it.copy(reviewStatus = decision, resolutionNote = note) else it
+                    }))
+                }
+                refreshCalendarReconciliation(snapshot.liveChecked, "Calendar review marked $decision")
+            }
+            else -> calendarReviewFailed(res)
+        }
+    }
+
+    fun loadCompliance(staffId: String? = null) = accountScope.launch {
+        val res = OperationsRepository.fetchComplianceRecords(staffId)
+        if (res is ApiResult.Success) _state.update { it.copy(complianceRecords = res.data) }
+    }
+
+    fun saveCompliance(staffId: String, kind: String, referenceNumber: String, expiresOn: String?, verified: Boolean? = null) =
+        accountScope.launch {
+            _state.update { it.copy(loadingModule = true) }
+            when (val res = OperationsRepository.saveComplianceRecord(staffId, kind, referenceNumber, expiresOn, verified)) {
+                is ApiResult.Success -> {
+                    _state.update { it.copy(loadingModule = false, feedbackMessage = "Compliance record saved") }
+                    loadCompliance(staffId)
+                    loadSubcontractorWorkspace(staffId)
+                }
+                else -> handleMutationFailure(res)
+            }
+        }
+
+    fun loadVehicleDocuments(vehicleId: String) = accountScope.launch {
+        val res = OperationsRepository.fetchOperationalDocuments("vehicle", vehicleId)
+        if (res is ApiResult.Success) _state.update { it.copy(fleetDocuments = res.data) }
+    }
+
+    fun addVehicleLog(
+        vehicleId: String,
+        kind: String,
+        occurredOn: String,
+        cost: String?,
+        odometer: Int?,
+        vendor: String,
+        notes: String,
+        inspectionPassed: Boolean? = null,
+        nextDueDate: String? = null
+    ) = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = PlatformRepository.addVehicleLog(vehicleId, kind, occurredOn, cost, odometer, vendor, notes, inspectionPassed, nextDueDate)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Fleet log recorded") }
+                loadFleet()
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun loadSubcontractorWorkspace(staffId: String? = null) = accountScope.launch {
+        val res = OperationsRepository.fetchSubcontractorWorkspace(staffId)
+        if (res is ApiResult.Success) _state.update { it.copy(subcontractorWorkspace = res.data) }
+    }
+
+    fun respondToAssignmentOffer(jobId: String, decision: String) = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = JobsApi.respondAssignment(jobId, decision, "")) {
+            is com.hfremovalsadelaide.invoices.jobs.JobsResult.Success<*> -> {
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Offer ${decision}ed") }
+                loadSubcontractorWorkspace(null)
+            }
+            is com.hfremovalsadelaide.invoices.jobs.JobsResult.Failure ->
+                _state.update { it.copy(loadingModule = false, feedbackMessage = res.message) }
+            com.hfremovalsadelaide.invoices.jobs.JobsResult.AuthRequired ->
+                _state.update { it.copy(loadingModule = false, authRequired = true) }
+        }
+    }
 
     fun matchBankEntryToInvoice(entryId: String, invoiceId: String) = submitBankMatch(entryId, invoiceId, null)
 

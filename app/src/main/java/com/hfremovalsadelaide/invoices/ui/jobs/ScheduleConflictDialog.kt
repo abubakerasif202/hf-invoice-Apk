@@ -44,10 +44,12 @@ fun ScheduleConflictDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 prompt.conflicts.forEach { conflict ->
+                    val isAdvisory = conflict.severity == "advisory"
+                    val prefix = if (isAdvisory) "[ADVISORY]" else "[HARD CONFLICT]"
                     Text(
-                        text = "• ${describeConflict(conflict)}",
+                        text = "• $prefix ${describeConflict(conflict)}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        color = if (isAdvisory) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("schedule_conflict_item")
                     )
                 }

@@ -66,7 +66,10 @@ class ReminderSchedulingInstrumentedTest {
         val oldKeys = ReminderPlanner.plan(listOf(j), NotificationCategory.entries.associateWith { true }, now).map { it.key }
         JobsBackground.onSnapshot(context, snapshot(j), now)
         JobsBackground.saveEnabled(context, NotificationCategory.entries.associateWith { it != NotificationCategory.UPCOMING_1H })
-        val moved = job(start = now.plus(Duration.ofDays(5)))
+        val moved = j.copy(
+            appScheduledStart = now.plus(Duration.ofDays(5)),
+            appScheduledEnd = now.plus(Duration.ofDays(5)).plus(Duration.ofHours(3))
+        )
         JobsBackground.onSnapshot(context, snapshot(moved), now.plusSeconds(60))
         oldKeys.forEach { assertTrue("old reminder $it cancelled", states(it).all { s -> s == WorkInfo.State.CANCELLED }) }
         val newPlan = ReminderPlanner.plan(listOf(moved), NotificationCategory.entries.associateWith { it != NotificationCategory.UPCOMING_1H }, now)

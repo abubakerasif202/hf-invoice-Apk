@@ -46,7 +46,7 @@ class IdenticalPaymentReviewTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private data class PaymentCall(val invoiceId: String, val amount: String, val requestId: String, val reason: String?)
-    private data class MarkPaidCall(val invoiceId: String, val date: String, val reference: String, val reason: String?)
+    private data class MarkPaidCall(val invoiceId: String, val date: String, val reference: String, val reason: String?, val requestId: String? = null)
 
     private class FakeRepository(
         val paymentResults: ArrayDeque<InvoiceRepositoryResult<String>> = ArrayDeque(),
@@ -66,9 +66,9 @@ class IdenticalPaymentReviewTest {
         }
 
         override suspend fun markPaid(
-            invoiceId: String, date: String, reference: String, identicalPaymentReason: String?
+            invoiceId: String, date: String, reference: String, identicalPaymentReason: String?, requestId: String?
         ): InvoiceRepositoryResult<String> {
-            markPaidCalls += MarkPaidCall(invoiceId, date, reference, identicalPaymentReason)
+            markPaidCalls += MarkPaidCall(invoiceId, date, reference, identicalPaymentReason, requestId)
             return markPaidResults.removeFirst()
         }
     }
@@ -91,9 +91,10 @@ class IdenticalPaymentReviewTest {
                 .has("identicalPaymentReason")
         )
 
-        val paid = InvoiceApiRepository.buildMarkPaidPayload("inv-test", "2026-11-28", "TEST-EFT", "second equal instalment")
+        val paid = InvoiceApiRepository.buildMarkPaidPayload("inv-test", "2026-11-28", "TEST-EFT", "second equal instalment", "req-paid-1")
         assertEquals("paid", paid.getString("action"))
         assertEquals("inv-test", paid.getString("id"))
+        assertEquals("req-paid-1", paid.getString("requestId"))
         assertEquals("second equal instalment", paid.getString("identicalPaymentReason"))
         assertFalse(paid.getJSONObject("data").has("identicalPaymentReason"))
         assertFalse(InvoiceApiRepository.buildMarkPaidPayload("inv-test", "2026-11-28", "").has("identicalPaymentReason"))
@@ -177,7 +178,7 @@ class IdenticalPaymentReviewTest {
     }
 
     @Test
-    fun `Mark Paid 409 opens the review and confirm resends with the reason`() = runTest(dispatcher) {
+    fun `Mark Paid 409 opens the review and confirm resends with the reason and same requestId`() = runTest(dispatcher) {
         val repo = FakeRepository(markPaidResults = ArrayDeque(listOf(identical409, InvoiceRepositoryResult.Success("inv-test"))))
         val vm = InvoicesViewModel(repo, PendingPaymentRequests())
         vm.markPaid("inv-test", "2026-11-28", "")
@@ -185,11 +186,13 @@ class IdenticalPaymentReviewTest {
         val review = vm.uiState.value.identicalPaymentReview
         assertEquals(IdenticalPaymentKind.MARK_PAID, review?.kind)
         assertEquals(reviewMessage, review?.message)
+        val firstReqId = repo.markPaidCalls.single().requestId
+        assertNotNull(firstReqId)
 
         vm.confirmIdenticalPayment("balance paid twice by mistake? no, separate receipt")
         advanceUntilIdle()
         assertEquals(
-            MarkPaidCall("inv-test", "2026-11-28", "", "balance paid twice by mistake? no, separate receipt"),
+            MarkPaidCall("inv-test", "2026-11-28", "", "balance paid twice by mistake? no, separate receipt", firstReqId),
             repo.markPaidCalls[1]
         )
         assertNull(vm.uiState.value.identicalPaymentReview)

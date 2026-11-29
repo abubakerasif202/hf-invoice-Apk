@@ -74,7 +74,7 @@ object JobsBackground {
             if (enabled[change.category] == false) return@forEach
             val job = snapshot.jobs.first { it.id == change.jobId }
             // The key includes the new start/state, so the same change is only ever announced once.
-            val key = "change|${change.jobId}|${change.category.serverKey}|${job.scheduledStart?.epochSecond}|${job.state.server}|${job.cancelled}"
+            val key = "change|${change.jobId}|${change.category.serverKey}|${job.effectiveStart?.epochSecond}|${job.state.server}|${job.cancelled}"
             if (markFired(p, key)) JobNotifier.show(c, key, change.category, job)
         }
         p.edit().putString(KEY_FINGERPRINTS, writeFingerprints(snapshot.jobs)).apply()
@@ -105,7 +105,7 @@ object JobsBackground {
 
     private fun writeFingerprints(jobs: List<Job>) = JSONObject().apply {
         jobs.forEach {
-            put(it.id, JSONObject().put("start", it.scheduledStart?.toString()).put("cancelled", it.cancelled)
+            put(it.id, JSONObject().put("start", it.effectiveStart?.toString()).put("cancelled", it.cancelled)
                 .put("state", it.state.server).put("assignees", org.json.JSONArray(it.assignees.sorted())))
         }
     }.toString()
@@ -159,7 +159,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         // Re-check the live state so a reminder never fires for a job that was cancelled, started or finished meanwhile.
         if (job != null) {
-            if (job.cancelled) return Result.success()
+            if (job.cancelled || job.dateOnly || ReminderPlanner.keyFor(job, category) != key) return Result.success()
             val stillRelevant = when (category) {
                 NotificationCategory.RUNNING_LATE -> job.state == JobState.IN_PROGRESS || job.state == JobState.PAUSED
                 else -> job.state == JobState.SCHEDULED

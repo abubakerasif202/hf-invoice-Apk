@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Assistant
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalShipping
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -57,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,6 +127,7 @@ fun MoreRouterScreen(
             MoreSection.STAFF -> "Staff & Permissions"
             MoreSection.SUBCONTRACTOR_PORTAL -> "Subcontractor Portal"
             MoreSection.FLEET -> "Vehicles & Fleet"
+            MoreSection.CALENDAR_RECON -> "Calendar Reconciliation"
             MoreSection.PRICING -> "Pricing & Service Catalogue"
             MoreSection.TIMESHEETS -> "Timesheets & Pay"
             MoreSection.RECONCILIATION -> "Payment Reconciliation"
@@ -173,11 +178,11 @@ fun MoreRouterScreen(
                 assignedJobs = assignedJobs,
                 onOpenJob = onOpenJob,
                 onRespondAssignment = onRespondAssignment,
-                onDownloadStatementPdf = onDownloadStatementPdf
+                onDownloadStatementPdf = onDownloadStatementPdf,
+                onDownloadDocument = onDownloadDocument
             )
-            MoreSection.FLEET -> FleetScreen(platformState) { name, rego, vehicleClass, tonnes ->
-                platformViewModel.saveVehicle(null, name, rego, vehicleClass, tonnes, "available", null, null, "")
-            }
+            MoreSection.FLEET -> FleetScreen(platformState, platformViewModel, onDownloadDocument)
+            MoreSection.CALENDAR_RECON -> CalendarReconciliationScreen(platformState, platformViewModel, onOpenJob)
             MoreSection.PRICING -> PricingAdminScreen(platformState, platformViewModel)
             MoreSection.TIMESHEETS -> TimesheetsScreen(platformState, platformViewModel, onDownloadStatementPdf)
             MoreSection.RECONCILIATION -> ReconciliationScreen(platformState, platformViewModel)
@@ -306,11 +311,27 @@ private fun MoreHubGrid(
                     subtitle = moduleCountSubtitle(
                         count = state.fleet?.vehicles?.size,
                         noun = "trucks",
-                        detail = "Rego, maintenance & conflicts",
+                        detail = "Utilisation, maintenance, rego & docs",
                         loading = state.loadingModule
                     ),
                     onClick = { onSelectSection(MoreSection.FLEET) },
                     testTag = "more_fleet"
+                )
+            }
+        }
+        if (user?.can("calendar.sync") == true) {
+            item {
+                MoreRowItem(
+                    icon = Icons.Rounded.EventNote,
+                    title = "Calendar Reconciliation",
+                    subtitle = moduleCountSubtitle(
+                        count = state.calendarRecon?.discrepancies?.count { it.reviewStatus == "pending" },
+                        noun = "pending",
+                        detail = "Read-only Google Calendar audit",
+                        loading = state.loadingModule
+                    ),
+                    onClick = { onSelectSection(MoreSection.CALENDAR_RECON) },
+                    testTag = "more_calendar_recon"
                 )
             }
         }
@@ -430,6 +451,7 @@ private fun StaffScreen(state: PlatformUiState, vm: PlatformViewModel) {
     val canManage = state.user?.can("staff.manage") == true
     var showInviteDialog by remember { mutableStateOf(false) }
     var editingSubcontractor by remember { mutableStateOf<Pair<com.hfremovalsadelaide.invoices.data.StaffMember, com.hfremovalsadelaide.invoices.data.SubcontractorProfileRecord?>?>(null) }
+    var complianceStaffTarget by remember { mutableStateOf<com.hfremovalsadelaide.invoices.data.StaffMember?>(null) }
     val subByStaffId = remember(state.subcontractors) { state.subcontractors.associateBy { it.staffId } }
 
     Column(Modifier.fillMaxSize()) {
@@ -499,6 +521,12 @@ private fun StaffScreen(state: PlatformUiState, vm: PlatformViewModel) {
                         }
                         if (canManage) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    vm.loadCompliance(member.id)
+                                    complianceStaffTarget = member
+                                }) {
+                                    Text("Licences & Compliance")
+                                }
                                 if (isSub) {
                                     OutlinedButton(onClick = { editingSubcontractor = member to subProfile }) {
                                         Text("Compliance & Terms")
@@ -537,20 +565,48 @@ private fun StaffScreen(state: PlatformUiState, vm: PlatformViewModel) {
             }
         )
     }
+
+    complianceStaffTarget?.let { member ->
+        val memberCompliance = state.complianceRecords.filter { it.staffId == member.id }
+        StaffComplianceDialog(
+            staffName = member.name,
+            records = memberCompliance,
+            onDismiss = { complianceStaffTarget = null },
+            onSave = { kind, ref, exp, verified ->
+                vm.saveCompliance(member.id, kind, ref, exp, verified)
+            }
+        )
+    }
 }
 
 @Composable
 internal fun FleetScreen(
     state: PlatformUiState,
     onAddVehicle: (name: String, registration: String, vehicleClass: String, tonnes: String?) -> Unit
+) = FleetScreen(
+    state = state,
+    vm = null,
+    onDownloadDocument = { _, _ -> },
+    onQuickAddVehicle = onAddVehicle
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FleetScreen(
+    state: PlatformUiState,
+    vm: PlatformViewModel?,
+    onDownloadDocument: (url: String, mimeType: String) -> Unit,
+    onQuickAddVehicle: ((name: String, registration: String, vehicleClass: String, tonnes: String?) -> Unit)? = null
 ) {
     val canWrite = state.user?.can("fleet.manage") == true
     val fleet = state.fleet
     var showAddVehicle by remember { mutableStateOf(false) }
+    var logTarget by remember { mutableStateOf<com.hfremovalsadelaide.invoices.data.VehicleRecord?>(null) }
+    var docsVehicleTarget by remember { mutableStateOf<com.hfremovalsadelaide.invoices.data.VehicleRecord?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         if (canWrite) {
-            Row(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { showAddVehicle = true },
                     colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
@@ -559,18 +615,57 @@ internal fun FleetScreen(
                     Spacer(Modifier.size(6.dp))
                     Text("Add Vehicle")
                 }
+                OutlinedButton(onClick = { vm?.loadFleet() }) { Text("Refresh") }
             }
         }
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().testTag("fleet_screen")
         ) {
+            if (fleet != null) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Text(
+                            text = if (fleet.trackingConnected) "Vehicle tracking feed connected."
+                            else "GPS tracking provider not connected — showing verified job & fleet log utilisation only.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
             if (fleet != null && fleet.alerts.isNotEmpty()) {
                 item {
-                    HfSectionCard(title = "Fleet Alerts") {
+                    HfSectionCard(title = "Fleet Alerts (${fleet.alerts.size})") {
                         fleet.alerts.forEach { a ->
                             Text("• ${a.vehicleName}: ${a.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            if (fleet != null && fleet.overlaps.isNotEmpty()) {
+                item {
+                    HfSectionCard(title = "Fleet Scheduling Overlaps (${fleet.overlaps.size})") {
+                        fleet.overlaps.forEach { o ->
+                            Text("• ${o.vehicleName}: ${o.titles.first} / ${o.titles.second}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            if (fleet != null && fleet.utilisation.isNotEmpty()) {
+                item {
+                    HfSectionCard(title = "Fleet Utilisation & Costs") {
+                        fleet.utilisation.forEach { u ->
+                            Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${u.vehicleName} (${u.utilisationPercent}%)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${u.scheduledJobsCount} scheduled · ${u.completedJobsCount} completed · ${u.scheduledHours}h · Fuel $${u.fuelCost} · Maint $${u.maintenanceCost} · Inspections ${u.inspectionCount}" +
+                                        (u.lastInspectionOn?.let { " (last $it)" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -580,13 +675,61 @@ internal fun FleetScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${v.name} (${v.registration})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             StatusBadge(v.status, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                         }
-                        Text("${v.vehicleClass} · ${v.capacityTonnes ?: "-"}t", style = MaterialTheme.typography.bodySmall)
-                        Text("Rego: ${v.regoExpiry ?: "-"} · Service due: ${v.nextServiceDate ?: "-"}", style = MaterialTheme.typography.labelSmall)
+                        Text("${v.vehicleClass}${v.truckCategory.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} · ${v.capacityTonnes ?: "-"}t", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Rego: ${v.regoExpiry ?: "-"} · Service: ${v.nextServiceDate ?: "-"} · Ins: ${v.insuranceExpiry ?: "-"}",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (v.outOfServiceReason.isNotBlank()) {
+                            Text("Out of service: ${v.outOfServiceReason}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (canWrite) {
+                                OutlinedButton(onClick = { logTarget = v }) {
+                                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Add Log")
+                                }
+                            }
+                            OutlinedButton(onClick = {
+                                vm?.loadVehicleDocuments(v.id)
+                                docsVehicleTarget = v
+                            }) {
+                                Text("Vehicle Docs")
+                            }
+                        }
+                    }
+                }
+            }
+            if (fleet != null && fleet.logs.isNotEmpty()) {
+                item {
+                    HfSectionCard(title = "Recent Maintenance, Fuel & Inspections") {
+                        fleet.logs.take(12).forEach { log ->
+                            val vName = fleet.vehicles.firstOrNull { it.id == log.vehicleId }?.name ?: "Truck"
+                            Column(Modifier.padding(vertical = 3.dp)) {
+                                Text(
+                                    "$vName · ${log.kind.uppercase()} (${log.occurredOn})" +
+                                        (log.inspectionPassed?.let { if (it) " · PASS" else " · FAIL" } ?: ""),
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                val detailParts = listOfNotNull(
+                                    log.cost?.let { "$$it" },
+                                    log.odometer?.let { "${it}km" },
+                                    log.vendor.takeIf { it.isNotBlank() },
+                                    log.nextDueDate?.let { "Next due $it" },
+                                    log.notes.takeIf { it.isNotBlank() }
+                                )
+                                if (detailParts.isNotEmpty()) {
+                                    Text(detailParts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -596,10 +739,51 @@ internal fun FleetScreen(
     if (showAddVehicle) {
         NewVehicleDialog(
             onDismiss = { showAddVehicle = false },
-            onSave = { name, rego, cls, tonnes ->
+            onSave = { name, rego, cls, tonnes, truckCategory, status, insExp, oosReason ->
                 showAddVehicle = false
-                onAddVehicle(name, rego, cls, tonnes)
+                if (vm != null) {
+                    vm.saveVehicle(null, name, rego, cls, tonnes, status, null, null, "", truckCategory, insExp, oosReason)
+                } else {
+                    onQuickAddVehicle?.invoke(name, rego, cls, tonnes)
+                }
             }
+        )
+    }
+
+    logTarget?.let { v ->
+        AddVehicleLogDialog(
+            vehicleName = v.name,
+            onDismiss = { logTarget = null },
+            onSave = { kind, occurredOn, cost, odometer, vendor, notes, inspPassed, nextDue ->
+                logTarget = null
+                vm?.addVehicleLog(v.id, kind, occurredOn, cost, odometer, vendor, notes, inspPassed, nextDue)
+            }
+        )
+    }
+
+    docsVehicleTarget?.let { v ->
+        val docs = state.fleetDocuments.filter { it.ownerId == v.id }
+        AlertDialog(
+            onDismissRequest = { docsVehicleTarget = null },
+            title = { Text("${v.name} Documents") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (docs.isEmpty()) {
+                        Text("No private vehicle documents uploaded for this truck.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        docs.forEach { d ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(d.filename, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                    Text("${d.docKind} · ${d.expiresOn ?: "No expiry"}", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(onClick = { onDownloadDocument("/api/documents/ops/${d.id}", d.mimeType) }) { Text("Open") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { docsVehicleTarget = null }) { Text("Close") } }
         )
     }
 }
@@ -806,7 +990,8 @@ private fun NotificationsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier.fillMaxWidth().clickable {
                             vm.markNotificationRead(n.id)
-                            n.jobId?.let(onOpenJob)
+                            val targetJobId = n.jobId ?: n.deepLink.substringAfter("jobs/", "").takeIf { it.isNotBlank() && n.deepLink.contains("jobs/") }
+                            targetJobId?.let(onOpenJob)
                         }
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -914,28 +1099,178 @@ private fun InviteStaffDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewVehicleDialog(
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String?) -> Unit
+    onSave: (String, String, String, String?, String, String, String?, String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var rego by remember { mutableStateOf("") }
     var cls by remember { mutableStateOf("MR 12t") }
     var tonnes by remember { mutableStateOf("12") }
+    var truckCategory by remember { mutableStateOf("mr_12t") }
+    var status by remember { mutableStateOf("available") }
+    var insuranceExpiry by remember { mutableStateOf("") }
+    var outOfServiceReason by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Fleet Vehicle") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Truck name (e.g. Truck 2 - Hino)") }, singleLine = true)
                 OutlinedTextField(rego, { rego = it }, label = { Text("Registration plate") }, singleLine = true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("small_8t" to "Small 8t", "mr_12t" to "MR 12t", "hr_16t" to "HR 16t", "three_mover" to "3-Mover").forEach { (cat, lbl) ->
+                        FilterChip(
+                            selected = truckCategory == cat,
+                            onClick = {
+                                truckCategory = cat
+                                cls = lbl
+                                tonnes = when (cat) {
+                                    "small_8t" -> "8"
+                                    "hr_16t" -> "16"
+                                    else -> "12"
+                                }
+                            },
+                            label = { Text(lbl) }
+                        )
+                    }
+                }
                 OutlinedTextField(cls, { cls = it }, label = { Text("Class (Small 8t / MR 12t / HR 16t)") }, singleLine = true)
                 OutlinedTextField(tonnes, { tonnes = it }, label = { Text("Capacity tonnes") }, singleLine = true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("available", "maintenance", "out_of_service").forEach { st ->
+                        FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st.replace('_', ' ')) })
+                    }
+                }
+                OutlinedTextField(insuranceExpiry, { insuranceExpiry = it }, label = { Text("Insurance expiry (YYYY-MM-DD)") }, singleLine = true)
+                if (status != "available") {
+                    OutlinedTextField(outOfServiceReason, { outOfServiceReason = it }, label = { Text("Maintenance / out-of-service reason") })
+                }
             }
         },
-        confirmButton = { Button(onClick = { onSave(name.trim(), rego.trim(), cls.trim(), tonnes.trim()) }, enabled = name.isNotBlank()) { Text("Save") } },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name.trim(),
+                        rego.trim(),
+                        cls.trim(),
+                        tonnes.trim().ifBlank { null },
+                        truckCategory,
+                        status,
+                        insuranceExpiry.trim().ifBlank { null },
+                        outOfServiceReason.trim()
+                    )
+                },
+                enabled = name.isNotBlank()
+            ) { Text("Save") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddVehicleLogDialog(
+    vehicleName: String,
+    onDismiss: () -> Unit,
+    onSave: (kind: String, occurredOn: String, cost: String?, odometer: Int?, vendor: String, notes: String, inspectionPassed: Boolean?, nextDueDate: String?) -> Unit
+) {
+    var kind by remember { mutableStateOf("service") }
+    var occurredOn by remember { mutableStateOf(LocalDate.now(JobFormat.zone).toString()) }
+    var cost by remember { mutableStateOf("") }
+    var odometer by remember { mutableStateOf("") }
+    var vendor by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var inspectionPassed by remember { mutableStateOf(true) }
+    var nextDueDate by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log Fleet Activity · $vehicleName") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("service", "fuel", "inspection", "rego", "repair").forEach { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k) })
+                    }
+                }
+                OutlinedTextField(occurredOn, { occurredOn = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(cost, { cost = it }, label = { Text("Cost AUD") }, singleLine = true)
+                OutlinedTextField(odometer, { odometer = it }, label = { Text("Odometer km") }, singleLine = true)
+                OutlinedTextField(vendor, { vendor = it }, label = { Text("Vendor / Workshop") }, singleLine = true)
+                if (kind == "inspection" || kind == "service") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = inspectionPassed, onClick = { inspectionPassed = true }, label = { Text("Passed") })
+                        FilterChip(selected = !inspectionPassed, onClick = { inspectionPassed = false }, label = { Text("Failed / Action") })
+                    }
+                    OutlinedTextField(nextDueDate, { nextDueDate = it }, label = { Text("Next due date (YYYY-MM-DD)") }, singleLine = true)
+                }
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    kind,
+                    occurredOn.trim(),
+                    cost.trim().ifBlank { null },
+                    odometer.trim().toIntOrNull(),
+                    vendor.trim(),
+                    notes.trim(),
+                    if (kind == "inspection") inspectionPassed else null,
+                    nextDueDate.trim().ifBlank { null }
+                )
+            }) { Text("Save Log") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StaffComplianceDialog(
+    staffName: String,
+    records: List<com.hfremovalsadelaide.invoices.data.ComplianceRecord>,
+    onDismiss: () -> Unit,
+    onSave: (kind: String, referenceNumber: String, expiresOn: String?, verified: Boolean?) -> Unit,
+    allowVerify: Boolean = true
+) {
+    var kind by remember { mutableStateOf("driver_licence") }
+    var ref by remember { mutableStateOf("") }
+    var expiresOn by remember { mutableStateOf("") }
+    var verified by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Compliance · $staffName") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                records.forEach { r ->
+                    Text(
+                        "${r.kind.replace('_', ' ')}: ${r.referenceNumber.ifBlank { "-" }} · ${r.status.uppercase()} (${r.expiresOn ?: "No expiry"})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (r.status == "expired") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("driver_licence", "public_liability", "workcover", "white_card", "heavy_vehicle_licence").forEach { k ->
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.replace('_', ' ')) })
+                    }
+                }
+                OutlinedTextField(ref, { ref = it }, label = { Text("Licence / Policy number") }, singleLine = true)
+                OutlinedTextField(expiresOn, { expiresOn = it }, label = { Text("Expiry (YYYY-MM-DD)") }, singleLine = true)
+                if (allowVerify) {
+                    FilterChip(selected = verified, onClick = { verified = !verified }, label = { Text("Mark admin verified") })
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(kind, ref.trim(), expiresOn.trim().ifBlank { null }, if (allowVerify) verified else null) }) {
+                Text("Save Compliance")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 

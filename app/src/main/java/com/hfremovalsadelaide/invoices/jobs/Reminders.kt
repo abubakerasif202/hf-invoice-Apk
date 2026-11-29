@@ -18,31 +18,37 @@ object ReminderPlanner {
     )
 
     /**
-     * Future reminders only. The key includes the scheduled start, so an unchanged job always maps to the
-     * same key (re-syncs, restarts and reboots cannot duplicate it) and a rescheduled job gets new keys.
+     * Future reminders only. Keys include the dispatch time relevant to each alert, so rescheduling
+     * replaces pending work and repeated syncs leave the same reminders in place.
      */
     fun plan(jobs: List<Job>, enabled: Map<NotificationCategory, Boolean>, now: Instant): List<Reminder> =
         jobs.flatMap { job ->
-            val start = job.scheduledStart
+            val start = job.effectiveStart
             if (job.cancelled || job.dateOnly || start == null) return@flatMap emptyList()
             val out = mutableListOf<Reminder>()
             if (job.state == JobState.SCHEDULED) {
                 lead.forEach { (category, before) -> out += Reminder(key(job, category, start), job.id, category, start.minus(before)) }
             }
-            val end = job.scheduledEnd
+            val end = job.effectiveEnd
             if ((job.state == JobState.IN_PROGRESS || job.state == JobState.PAUSED) && end != null) {
-                out += Reminder(key(job, NotificationCategory.RUNNING_LATE, start), job.id, NotificationCategory.RUNNING_LATE, end)
+                out += Reminder(key(job, NotificationCategory.RUNNING_LATE, end), job.id, NotificationCategory.RUNNING_LATE, end)
             }
             out.filter { enabled[it.category] != false && it.at.isAfter(now) }
         }
 
-    private fun key(job: Job, category: NotificationCategory, start: Instant) = "${job.id}|${category.serverKey}|${start.epochSecond}"
+    internal fun keyFor(job: Job, category: NotificationCategory): String? {
+        val dispatchTime = if (category == NotificationCategory.RUNNING_LATE) job.effectiveEnd else job.effectiveStart
+        return dispatchTime?.let { key(job, category, it) }
+    }
+
+    private fun key(job: Job, category: NotificationCategory, dispatchTime: Instant) =
+        "${job.id}|${category.serverKey}|${dispatchTime.epochSecond}"
 }
 
 /** What we remember about a job between syncs so changes can be detected without spamming. */
 data class JobFingerprint(val start: Instant?, val cancelled: Boolean, val state: JobState, val assignees: List<String>) {
     companion object {
-        fun of(job: Job) = JobFingerprint(job.scheduledStart, job.cancelled, job.state, job.assignees.sorted())
+        fun of(job: Job) = JobFingerprint(job.effectiveStart, job.cancelled, job.state, job.assignees.sorted())
     }
 }
 
@@ -72,9 +78,13 @@ object ReminderText {
         NotificationCategory.COMPLETED, NotificationCategory.SIGNOFF_PENDING -> "Job update"
         NotificationCategory.RESCHEDULED_OR_CANCELLED, NotificationCategory.ASSIGNMENT_CHANGED -> "Booking change"
         NotificationCategory.JOB_CONFIRMED -> "Booking confirmed"
-        NotificationCategory.TRUCK_UNAVAILABLE -> "Fleet alert"
+        NotificationCategory.TRUCK_UNAVAILABLE, NotificationCategory.VEHICLE_MAINTENANCE -> "Fleet alert"
         NotificationCategory.INVOICE_OVERDUE -> "Invoice alert"
         NotificationCategory.TIMESHEET_PENDING -> "Timesheet update"
+        NotificationCategory.SCHEDULE_CONFLICT -> "Dispatch conflict"
+        NotificationCategory.UNASSIGNED_BOOKING -> "Unassigned booking"
+        NotificationCategory.COMPLIANCE_EXPIRY -> "Compliance alert"
+        NotificationCategory.ASSIGNMENT_ACCEPTED, NotificationCategory.ASSIGNMENT_REJECTED -> "Assignment offer update"
         NotificationCategory.UPCOMING_24H,
         NotificationCategory.UPCOMING_1H,
         NotificationCategory.STARTING_SOON_15M,
@@ -83,7 +93,7 @@ object ReminderText {
     }
 
     fun body(category: NotificationCategory, job: Job): String {
-        val at = job.scheduledStart?.let { time.format(it) }
+        val at = job.effectiveStart?.let { time.format(it) }
         return when (category) {
             NotificationCategory.UPCOMING_24H -> "Tomorrow" + (at?.let { " at $it" } ?: "")
             NotificationCategory.UPCOMING_1H -> "Starts in 1 hour" + (at?.let { " ($it)" } ?: "")
@@ -96,8 +106,14 @@ object ReminderText {
             NotificationCategory.ASSIGNMENT_CHANGED -> "Crew assignment changed"
             NotificationCategory.JOB_CONFIRMED -> "Booking marked confirmed"
             NotificationCategory.TRUCK_UNAVAILABLE -> "Assigned vehicle requires attention"
+            NotificationCategory.VEHICLE_MAINTENANCE -> "Vehicle maintenance, rego, or insurance alert"
             NotificationCategory.INVOICE_OVERDUE -> "An invoice requires follow-up"
             NotificationCategory.TIMESHEET_PENDING -> "Timesheets awaiting review"
+            NotificationCategory.SCHEDULE_CONFLICT -> "Scheduling overlap or conflict detected"
+            NotificationCategory.UNASSIGNED_BOOKING -> "Confirmed booking still requires crew or truck"
+            NotificationCategory.COMPLIANCE_EXPIRY -> "Staff or subcontractor compliance expiry requires review"
+            NotificationCategory.ASSIGNMENT_ACCEPTED -> "A worker accepted an assignment offer"
+            NotificationCategory.ASSIGNMENT_REJECTED -> "A worker declined or an assignment was rejected"
         }
     }
 }
