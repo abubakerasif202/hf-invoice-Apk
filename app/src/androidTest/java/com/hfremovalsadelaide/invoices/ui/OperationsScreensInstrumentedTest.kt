@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +39,7 @@ import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
 import com.hfremovalsadelaide.invoices.data.DocumentCenterEntryRecord
 import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
 import com.hfremovalsadelaide.invoices.data.EnquiryContact
+import com.hfremovalsadelaide.invoices.data.EnquiryConversationRecord
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerCandidate
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
@@ -59,6 +61,7 @@ import com.hfremovalsadelaide.invoices.ui.more.AssistantBriefingScreen
 import com.hfremovalsadelaide.invoices.ui.more.DocumentCenterScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryInboxScreen
 import com.hfremovalsadelaide.invoices.ui.more.EnquiryCustomerReviewDialog
+import com.hfremovalsadelaide.invoices.ui.more.EnquiryDetailDialog
 import com.hfremovalsadelaide.invoices.ui.more.InvoiceMatchDialog
 import com.hfremovalsadelaide.invoices.ui.more.ReconciliationScreen
 import com.hfremovalsadelaide.invoices.ui.more.SubcontractorPortalScreen
@@ -180,8 +183,39 @@ class OperationsScreensInstrumentedTest {
         val vm = offlineViewModel()
         captureVariants("t6_enquiry_inbox") { EnquiryInboxScreen(state, vm) }
         rule.onNodeWithTag("enquiry_inbox_screen").assertIsDisplayed()
-        rule.onNodeWithText("Review Customer").assertIsDisplayed()
+        rule.onNodeWithTag("enquiry_card_enq-1").assertIsDisplayed()
         rule.onNodeWithText("(No subject)").assertIsDisplayed()
+    }
+
+    @Test
+    fun enquiryDetailOffersCustomerReviewForAPendingEnquiry() {
+        // The review action lives in the detail dialog (moved off the inbox card in 9026de0).
+        val enquiry = GmailEnquiryRecord(
+            id = "enq-1", senderName = "TEST Sender", senderEmail = "sender@example.invalid",
+            subject = "TEST enquiry: 3 bedroom move", receivedAt = "2026-11-28T01:00:00Z",
+            rawExcerpt = "Hi, this is a synthetic enquiry for QA.", status = "pending_review", parsedName = "TEST Sender",
+            parsedPhone = "", parsedDate = "2026-12-12", parsedPickup = "1 Test St, Testville",
+            parsedDelivery = "2 Fake Rd, Fakeham", parsedMovers = 2, quoteId = null
+        )
+        val reviewed = mutableListOf<String>()
+        rule.setContent {
+            HFRemovalsTheme {
+                EnquiryDetailDialog(
+                    conversation = EnquiryConversationRecord(enquiry, thread = listOf(enquiry), related = emptyList(), suggestedReply = null),
+                    canWrite = true,
+                    busy = false,
+                    onDismiss = {},
+                    onOpen = {},
+                    onReviewCustomer = { reviewed += it },
+                    onSetStatus = { _, _ -> },
+                    onSetCategory = { _, _, _ -> },
+                    onSetFollowUp = { _, _, _ -> },
+                    onOpenAttachment = { _, _ -> }
+                )
+            }
+        }
+        rule.onNodeWithText("Review customer & quote").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("enq-1"), reviewed)
     }
 
     @Test
