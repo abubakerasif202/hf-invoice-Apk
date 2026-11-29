@@ -30,14 +30,93 @@ data class GmailEnquiryRecord(
     val parsedPickup: String,
     val parsedDelivery: String,
     val parsedMovers: Int,
-    val quoteId: String?
+    val quoteId: String?,
+    val category: String = "other",
+    val priority: String = "normal",
+    val confidence: Double? = null,
+    val staffCorrected: Boolean = false,
+    val attachments: List<EnquiryAttachmentRecord> = emptyList(),
+    val followUpAt: String? = null,
+    val followUpNote: String = "",
+    val details: EnquiryDetailsRecord = EnquiryDetailsRecord()
+)
+
+/** Attachment metadata only. The bytes stay in Gmail until a staff member opens one. */
+data class EnquiryAttachmentRecord(val index: Int, val filename: String, val mimeType: String, val size: Long) {
+    val isPdf: Boolean get() = mimeType.equals("application/pdf", ignoreCase = true)
+}
+
+/** Details extracted from an untrusted email. Every value needs staff review. */
+data class EnquiryDetailsRecord(
+    val movingDates: List<String> = emptyList(),
+    val propertySize: String = "",
+    val inventory: List<String> = emptyList(),
+    val accessRestrictions: List<String> = emptyList(),
+    val requestedServices: List<String> = emptyList()
+)
+
+data class EnquirySummaryRecord(val pending: Int = 0, val urgent: Int = 0, val unanswered: Int = 0, val followUpDue: Int = 0)
+
+data class GmailSyncStatusRecord(
+    val mailbox: String,
+    val running: Boolean,
+    val initialised: Boolean,
+    val lastSyncedAt: String?,
+    val lastError: String?,
+    val importAfter: String?
 )
 
 data class EnquiriesSnapshot(
     val enquiries: List<GmailEnquiryRecord>,
     val gmailConfigured: Boolean,
-    val readOnly: Boolean
+    val readOnly: Boolean,
+    val summary: EnquirySummaryRecord = EnquirySummaryRecord(),
+    val sync: GmailSyncStatusRecord? = null,
+    val configIssue: String? = null
 )
+
+data class EnquiryFilter(
+    val view: String = "all",
+    val status: String = "pending_review",
+    val category: String = "",
+    val priority: String = "",
+    val search: String = ""
+) {
+    fun query(): String = buildList {
+        if (view != "all") add("view=$view")
+        if (status.isNotBlank()) add("status=$status")
+        if (category.isNotBlank()) add("category=$category")
+        if (priority.isNotBlank()) add("priority=$priority")
+        if (search.isNotBlank()) add("q=" + URLEncoder.encode(search.trim().take(100), Charsets.UTF_8.name()))
+    }.joinToString("&")
+}
+
+data class SuggestedReplyRecord(val subject: String, val body: String, val missingInformation: List<String>)
+
+data class EnquiryConversationRecord(
+    val enquiry: GmailEnquiryRecord,
+    val thread: List<GmailEnquiryRecord>,
+    val related: List<GmailEnquiryRecord>,
+    val suggestedReply: SuggestedReplyRecord?
+)
+
+object EnquiryCategories {
+    val LABELS = linkedMapOf(
+        "residential_move" to "Residential move",
+        "commercial_move" to "Office / commercial",
+        "interstate_move" to "Interstate",
+        "packing" to "Packing",
+        "booking_confirmation" to "Booking confirmation",
+        "quote_follow_up" to "Quote follow-up",
+        "existing_customer" to "Existing customer",
+        "invoice_enquiry" to "Invoice enquiry",
+        "complaint" to "Complaint",
+        "spam" to "Spam",
+        "other" to "Other"
+    )
+    val PRIORITIES = listOf("urgent", "high", "normal", "low")
+    fun label(category: String) = LABELS[category] ?: category.replace('_', ' ')
+}
 
 data class EnquiryContact(val name: String, val email: String, val phone: String)
 
@@ -208,35 +287,143 @@ object OperationsRepository {
         JSONObject().put("action", "remove").put("subject", "staff").put("id", entryId)
     ) { true }
 
-    suspend fun fetchEnquiries(): ApiResult<EnquiriesSnapshot> = ApiClient.get("/api/enquiries") { text ->
-        val root = JSONObject(text)
-        val arr = root.optJSONArray("enquiries") ?: JSONArray()
-        val list = List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            val parsed = o.optJSONObject("parsed_fields") ?: JSONObject()
-            GmailEnquiryRecord(
-                id = o.getString("id"),
-                senderName = o.optString("sender_name", ""),
-                senderEmail = o.optString("sender_email", ""),
-                subject = o.optString("subject", ""),
-                receivedAt = o.optString("received_at", ""),
-                rawExcerpt = o.optString("raw_excerpt", ""),
-                status = o.optString("status", "pending_review"),
-                parsedName = parsed.optString("customerName", ""),
-                parsedPhone = parsed.optString("customerPhone", ""),
-                parsedDate = parsed.str("preferredDate"),
-                parsedPickup = parsed.optString("pickup", ""),
-                parsedDelivery = parsed.optString("delivery", ""),
-                parsedMovers = parsed.optInt("movers", 2),
-                quoteId = o.str("quote_id")
+    internal fun parseEnquiry(o: JSONObject): GmailEnquiryRecord {
+        val parsed = o.optJSONObject("parsed_fields") ?: JSONObject()
+        val d = parsed.optJSONObject("details") ?: JSONObject()
+        val classification = o.optJSONObject("classification") ?: JSONObject()
+        fun strings(arr: JSONArray?) = if (arr == null) emptyList() else List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+        val inventory = d.optJSONArray("inventory")?.let { arr ->
+            List(arr.length()) { i ->
+                val item = arr.optJSONObject(i) ?: return@List ""
+                val qty = if (item.isNull("quantity")) null else item.optInt("quantity")
+                (if (qty != null) "$qty × " else "") + item.optString("item")
+            }.filter { it.isNotBlank() }
+        }.orEmpty()
+        val attachments = o.optJSONArray("attachments")?.let { arr ->
+            List(arr.length()) { i ->
+                val a = arr.getJSONObject(i)
+                EnquiryAttachmentRecord(i, a.optString("filename", "attachment"), a.optString("mimeType", "application/octet-stream"), a.optLong("size", 0))
+            }
+        }.orEmpty()
+        return GmailEnquiryRecord(
+            id = o.getString("id"),
+            senderName = o.optString("sender_name", ""),
+            senderEmail = o.optString("sender_email", ""),
+            subject = o.optString("subject", ""),
+            receivedAt = o.optString("received_at", ""),
+            rawExcerpt = o.optString("raw_excerpt", ""),
+            status = o.optString("status", "pending_review"),
+            parsedName = parsed.optString("customerName", ""),
+            parsedPhone = parsed.optString("customerPhone", ""),
+            parsedDate = parsed.str("preferredDate"),
+            parsedPickup = parsed.optString("pickup", ""),
+            parsedDelivery = parsed.optString("delivery", ""),
+            parsedMovers = parsed.optInt("movers", 2),
+            quoteId = o.str("quote_id"),
+            category = o.optString("category", "other"),
+            priority = o.optString("priority", "normal"),
+            confidence = if (classification.has("confidence")) classification.optDouble("confidence") else null,
+            staffCorrected = classification.optBoolean("staffCorrected", false),
+            attachments = attachments,
+            followUpAt = o.str("follow_up_at"),
+            followUpNote = o.optString("follow_up_note", ""),
+            details = EnquiryDetailsRecord(
+                movingDates = strings(d.optJSONArray("movingDates")),
+                propertySize = d.optString("propertySize", ""),
+                inventory = inventory,
+                accessRestrictions = strings(d.optJSONArray("accessRestrictions")),
+                requestedServices = strings(d.optJSONArray("requestedServices"))
             )
-        }
-        EnquiriesSnapshot(
-            enquiries = list,
-            gmailConfigured = root.optBoolean("gmailConfigured", false),
-            readOnly = root.optBoolean("readOnly", true)
         )
     }
+
+    internal fun parseEnquiries(text: String): EnquiriesSnapshot {
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("enquiries") ?: JSONArray()
+        val summary = root.optJSONObject("summary")
+        val sync = root.optJSONObject("mailboxSync")?.takeIf { it.optBoolean("authorisedMailboxConfigured", false) }
+        return EnquiriesSnapshot(
+            enquiries = List(arr.length()) { parseEnquiry(arr.getJSONObject(it)) },
+            gmailConfigured = root.optBoolean("gmailConfigured", false),
+            readOnly = root.optBoolean("readOnly", true),
+            summary = EnquirySummaryRecord(
+                pending = summary?.optInt("pending") ?: 0,
+                urgent = summary?.optInt("urgent") ?: 0,
+                unanswered = summary?.optInt("unanswered") ?: 0,
+                followUpDue = summary?.optInt("follow_up_due") ?: 0
+            ),
+            sync = sync?.let {
+                GmailSyncStatusRecord(
+                    mailbox = it.optString("mailbox", ""),
+                    running = it.optBoolean("running", false),
+                    initialised = it.optBoolean("initialised", false),
+                    lastSyncedAt = it.str("lastSyncedAt"),
+                    lastError = it.str("lastError"),
+                    importAfter = it.str("importAfter")
+                )
+            },
+            configIssue = root.str("gmailConfigIssue")
+        )
+    }
+
+    internal fun parseConversation(text: String): EnquiryConversationRecord {
+        val root = JSONObject(text)
+        fun list(key: String) = root.optJSONArray(key)?.let { arr -> List(arr.length()) { parseEnquiry(arr.getJSONObject(it)) } }.orEmpty()
+        val reply = root.optJSONObject("suggestedReply")?.let { r ->
+            val missing = r.optJSONArray("missingInformation")
+            SuggestedReplyRecord(r.optString("subject"), r.optString("body"),
+                if (missing == null) emptyList() else List(missing.length()) { missing.optString(it) })
+        }
+        return EnquiryConversationRecord(parseEnquiry(root.getJSONObject("enquiry")), list("thread"),
+            root.optJSONArray("related")?.let { arr ->
+                List(arr.length()) {
+                    val r = arr.getJSONObject(it)
+                    parseEnquiry(r.put("sender_name", "").put("sender_email", ""))
+                }
+            }.orEmpty(), reply)
+    }
+
+    suspend fun fetchEnquiries(filter: EnquiryFilter = EnquiryFilter()): ApiResult<EnquiriesSnapshot> {
+        val query = filter.query()
+        return ApiClient.get("/api/enquiries" + if (query.isBlank()) "" else "?$query") { parseEnquiries(it) }
+    }
+
+    suspend fun fetchEnquiryConversation(enquiryId: String): ApiResult<EnquiryConversationRecord> =
+        ApiClient.get("/api/enquiries?id=" + URLEncoder.encode(enquiryId, Charsets.UTF_8.name())) { parseConversation(it) }
+
+    /** Read-only, mailbox-verified, checkpointed sync. Returns (new, already imported, finished). */
+    suspend fun syncMailbox(): ApiResult<Triple<Int, Int, Boolean>> = ApiClient.post(
+        "/api/enquiries",
+        JSONObject().put("action", "sync_mailbox").put("maxPages", 5)
+    ) { val o = JSONObject(it); Triple(o.optInt("created"), o.optInt("deduped"), o.optBoolean("complete", true)) }
+
+    /** One token refresh and one profile read; nothing is listed, read or stored. */
+    suspend fun verifyGmail(): ApiResult<String> = ApiClient.post(
+        "/api/enquiries",
+        JSONObject().put("action", "verify_gmail")
+    ) {
+        val o = JSONObject(it)
+        if (o.optBoolean("ok")) "Connected to ${o.optString("mailbox")} with read-only access."
+        else "The connected Google account is not the authorised HF mailbox."
+    }
+
+    internal fun followUpPayload(enquiryId: String, followUpAtIso: String?, note: String): JSONObject =
+        JSONObject().put("action", "set_follow_up").put("enquiryId", enquiryId)
+            .put("followUpAt", followUpAtIso ?: JSONObject.NULL).put("note", note.take(500))
+
+    suspend fun setEnquiryFollowUp(enquiryId: String, followUpAtIso: String?, note: String): ApiResult<Boolean> =
+        ApiClient.post("/api/enquiries", followUpPayload(enquiryId, followUpAtIso, note)) { true }
+
+    suspend fun setEnquiryCategory(enquiryId: String, category: String, priority: String?): ApiResult<Boolean> = ApiClient.post(
+        "/api/enquiries",
+        JSONObject().put("action", "set_category").put("enquiryId", enquiryId).put("category", category).apply {
+            if (priority != null) put("priority", priority)
+        }
+    ) { true }
+
+    fun attachmentPath(enquiryId: String, attachment: EnquiryAttachmentRecord): String =
+        "/api/enquiries/attachment?enquiryId=" + URLEncoder.encode(enquiryId, Charsets.UTF_8.name()) +
+            "&index=${attachment.index}" + if (attachment.isPdf) "&preview=1" else ""
 
     suspend fun ingestEnquiry(from: String, subject: String, bodyText: String): ApiResult<String> = ApiClient.post(
         "/api/enquiries",
@@ -246,11 +433,6 @@ object OperationsRepository {
             .put("subject", subject)
             .put("bodyText", bodyText)
     ) { JSONObject(it).getJSONObject("enquiry").getString("id") }
-
-    suspend fun syncGmail(): ApiResult<Int> = ApiClient.post(
-        "/api/enquiries",
-        JSONObject().put("action", "sync_gmail").put("maxResults", 10)
-    ) { JSONObject(it).optInt("created", 0) }
 
     suspend fun fetchEnquiryReview(enquiryId: String): ApiResult<EnquiryCustomerReview> {
         val encodedId = URLEncoder.encode(enquiryId, Charsets.UTF_8.name())

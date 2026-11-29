@@ -183,7 +183,7 @@ fun MoreRouterScreen(
             MoreSection.RECONCILIATION -> ReconciliationScreen(platformState, platformViewModel)
             MoreSection.ANALYTICS -> AnalyticsScreen(platformState, onDownloadCsvExport)
             MoreSection.DOCUMENTS -> DocumentCenterScreen(platformState, onDownloadDocument)
-            MoreSection.ENQUIRIES -> EnquiryInboxScreen(platformState, platformViewModel)
+            MoreSection.ENQUIRIES -> EnquiryInboxScreen(platformState, platformViewModel, onDownloadDocument)
             MoreSection.ASSISTANT -> AssistantBriefingScreen(platformState, platformViewModel, onOpenJob)
             MoreSection.NOTIFICATIONS -> NotificationsScreen(platformState, platformViewModel, onOpenJob)
             MoreSection.OFFLINE_QUEUE -> OfflineQueueScreen(platformState, platformViewModel)

@@ -15,6 +15,8 @@ import com.hfremovalsadelaide.invoices.data.DuplicateCustomerMatch
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerChoice
 import com.hfremovalsadelaide.invoices.data.EnquiryCustomerReview
 import com.hfremovalsadelaide.invoices.data.EnquiriesSnapshot
+import com.hfremovalsadelaide.invoices.data.EnquiryConversationRecord
+import com.hfremovalsadelaide.invoices.data.EnquiryFilter
 import com.hfremovalsadelaide.invoices.data.FleetSnapshot
 import com.hfremovalsadelaide.invoices.data.NotificationFeedItem
 import com.hfremovalsadelaide.invoices.data.OperationsRepository
@@ -110,6 +112,8 @@ data class PlatformUiState(
     val myAvailability: List<AvailabilityEntryRecord> = emptyList(),
     val enquiries: EnquiriesSnapshot? = null,
     val enquiryReview: EnquiryCustomerReview? = null,
+    val enquiryFilter: EnquiryFilter = EnquiryFilter(),
+    val enquiryConversation: EnquiryConversationRecord? = null,
     val assistant: AssistantBriefingRecord? = null,
     val reconciliation: ReconciliationOverviewRecord? = null,
     val documents: List<DocumentCenterEntryRecord> = emptyList(),
@@ -1019,8 +1023,57 @@ class PlatformViewModel(
     }
 
     fun loadEnquiries() = accountScope.launch {
-        val res = OperationsRepository.fetchEnquiries()
-        if (res is ApiResult.Success) _state.update { it.copy(enquiries = res.data) }
+        val filter = _state.value.enquiryFilter
+        val res = OperationsRepository.fetchEnquiries(filter)
+        // Drop a response for a filter the user has already changed.
+        if (res is ApiResult.Success && _state.value.enquiryFilter == filter) _state.update { it.copy(enquiries = res.data) }
+    }
+
+    fun setEnquiryFilter(filter: EnquiryFilter) {
+        if (filter == _state.value.enquiryFilter) return
+        _state.update { it.copy(enquiryFilter = filter) }
+        loadEnquiries()
+    }
+
+    fun openEnquiry(enquiryId: String) = accountScope.launch {
+        when (val res = OperationsRepository.fetchEnquiryConversation(enquiryId)) {
+            is ApiResult.Success -> _state.update { it.copy(enquiryConversation = res.data) }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun closeEnquiry() {
+        _state.update { it.copy(enquiryConversation = null) }
+    }
+
+    fun verifyGmailConnection() = accountScope.launch {
+        _state.update { it.copy(loadingModule = true) }
+        when (val res = OperationsRepository.verifyGmail()) {
+            is ApiResult.Success -> _state.update { it.copy(loadingModule = false, feedbackMessage = res.data) }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun setEnquiryFollowUp(enquiryId: String, followUpAtIso: String?, note: String) = accountScope.launch {
+        when (val res = OperationsRepository.setEnquiryFollowUp(enquiryId, followUpAtIso, note)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = if (followUpAtIso == null) "Reminder cleared" else "Follow-up reminder saved") }
+                loadEnquiries()
+                openEnquiry(enquiryId)
+            }
+            else -> handleMutationFailure(res)
+        }
+    }
+
+    fun setEnquiryCategory(enquiryId: String, category: String, priority: String?) = accountScope.launch {
+        when (val res = OperationsRepository.setEnquiryCategory(enquiryId, category, priority)) {
+            is ApiResult.Success -> {
+                _state.update { it.copy(feedbackMessage = "Enquiry updated") }
+                loadEnquiries()
+                openEnquiry(enquiryId)
+            }
+            else -> handleMutationFailure(res)
+        }
     }
 
     fun ingestEnquiry(from: String, subject: String, bodyText: String) = accountScope.launch {
@@ -1036,9 +1089,11 @@ class PlatformViewModel(
 
     fun syncGmailEnquiries() = accountScope.launch {
         _state.update { it.copy(loadingModule = true) }
-        when (val res = OperationsRepository.syncGmail()) {
+        when (val res = OperationsRepository.syncMailbox()) {
             is ApiResult.Success -> {
-                _state.update { it.copy(loadingModule = false, feedbackMessage = "Gmail sync complete: ${res.data} new enquiry(ies)") }
+                val (created, deduped, complete) = res.data
+                val more = if (complete) "" else " More mail remains; refresh again to continue."
+                _state.update { it.copy(loadingModule = false, feedbackMessage = "Gmail refreshed: $created new, $deduped already imported.$more") }
                 loadEnquiries()
             }
             else -> handleMutationFailure(res)
@@ -1082,7 +1137,7 @@ class PlatformViewModel(
     fun setEnquiryStatus(enquiryId: String, status: String) = accountScope.launch {
         when (val res = OperationsRepository.setEnquiryStatus(enquiryId, status)) {
             is ApiResult.Success -> {
-                _state.update { it.copy(feedbackMessage = "Enquiry marked $status") }
+                _state.update { it.copy(feedbackMessage = "Enquiry marked $status", enquiryConversation = null) }
                 loadEnquiries()
             }
             else -> handleMutationFailure(res)
