@@ -317,6 +317,23 @@ fun DashboardScreen(
                     }
                 }
 
+                // Executive Financial Hero Card (for owners/admins with reports.read) OR crew KPI grid
+                item(key = "kpis") {
+                    if (analytics != null && user?.can("reports.read") == true) {
+                        ExecutiveFinancialHeroCard(
+                            analytics = analytics,
+                            onOpenAnalytics = onNavigateAnalytics
+                        )
+                    } else {
+                        DashboardKpiGrid(
+                            platformState = platformState,
+                            jobsSnapshot = jobsSnapshot,
+                            analytics = analytics
+                        )
+                    }
+                }
+
+
                 // Quick Actions strip
                 item(key = "quick_actions") {
                     val chipColors = AssistChipDefaults.assistChipColors(
@@ -424,22 +441,6 @@ fun DashboardScreen(
                                 border = chipBorder
                             )
                         }
-                    }
-                }
-
-                // Executive Financial Hero Card (for owners/admins with reports.read) OR crew KPI grid
-                item(key = "kpis") {
-                    if (analytics != null && user?.can("reports.read") == true) {
-                        ExecutiveFinancialHeroCard(
-                            analytics = analytics,
-                            onOpenAnalytics = onNavigateAnalytics
-                        )
-                    } else {
-                        DashboardKpiGrid(
-                            platformState = platformState,
-                            jobsSnapshot = jobsSnapshot,
-                            analytics = analytics
-                        )
                     }
                 }
 
