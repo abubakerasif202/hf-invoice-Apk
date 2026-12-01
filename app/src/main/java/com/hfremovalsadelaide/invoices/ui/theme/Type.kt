@@ -64,7 +64,7 @@ val HFRemovalsTypography = Typography(
     bodyMedium = TextStyle(
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
+        fontSize = 14.sp,
         lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
@@ -90,7 +90,7 @@ val HFRemovalsTypography = Typography(
     labelSmall = TextStyle(
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.5.sp,
+        fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.6.sp
     )

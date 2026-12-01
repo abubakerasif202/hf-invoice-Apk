@@ -5,12 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -326,103 +325,105 @@ fun DashboardScreen(
                         leadingIconContentColor = MaterialTheme.colorScheme.primary
                     )
                     val chipBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("quick_actions_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AssistChip(
-                            onClick = onNavigateJobsDispatch,
-                            leadingIcon = { Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text(if (user?.can("jobs.assign") == true) "Assign Crew" else "My Schedule") },
-                            colors = chipColors,
-                            border = chipBorder,
-                            modifier = Modifier.testTag("quick_action_dispatch")
-                        )
-                        if (user != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("QUICK ACTIONS", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().testTag("quick_actions_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             AssistChip(
-                                onClick = onViewCalendar,
-                                leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("Calendar") },
+                                onClick = onNavigateJobsDispatch,
+                                leadingIcon = { Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(if (user?.can("jobs.assign") == true) "Assign Crew" else "My Schedule") },
                                 colors = chipColors,
                                 border = chipBorder,
-                                modifier = Modifier.testTag("quick_action_calendar")
+                                modifier = Modifier.testTag("quick_action_dispatch")
                             )
-                        }
-                        if (user?.can("calendar.sync") == true) {
+                            if (user != null) {
+                                AssistChip(
+                                    onClick = onViewCalendar,
+                                    leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("Calendar") },
+                                    colors = chipColors,
+                                    border = chipBorder,
+                                    modifier = Modifier.testTag("quick_action_calendar")
+                                )
+                            }
+                            if (user?.can("calendar.sync") == true) {
+                                AssistChip(
+                                    onClick = onSyncBookings,
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("Sync Bookings") },
+                                    colors = chipColors,
+                                    border = chipBorder,
+                                    modifier = Modifier.testTag("quick_action_sync_bookings")
+                                )
+                            }
+                            if (user?.can("crm.manage") == true) {
+                                AssistChip(
+                                    onClick = onAddCustomer,
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("Add Customer") },
+                                    colors = chipColors,
+                                    border = chipBorder,
+                                    modifier = Modifier.testTag("quick_action_add_customer")
+                                )
+                                AssistChip(
+                                    onClick = onCreateQuotation,
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("New Quotation") },
+                                    colors = chipColors,
+                                    border = chipBorder,
+                                    modifier = Modifier.testTag("quick_action_new_quote")
+                                )
+                            }
+                            if (user?.can("invoices.manage") == true) {
+                                AssistChip(
+                                    onClick = onNavigateQuickInvoice,
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = GoldAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    label = { Text("Quick Invoice", fontWeight = FontWeight.SemiBold) },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = ForestGreen,
+                                        labelColor = PureWhite,
+                                        leadingIconContentColor = GoldAccent
+                                    ),
+                                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                                    modifier = Modifier.testTag("quick_action_quick_invoice")
+                                )
+                                AssistChip(
+                                    onClick = onNavigateNewInvoice,
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("New Invoice") },
+                                    colors = chipColors,
+                                    border = chipBorder
+                                )
+                            }
+                            if (user?.can("reports.read") == true) {
+                                AssistChip(
+                                    onClick = onNavigateAnalytics,
+                                    leadingIcon = { Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    label = { Text("Reports & GST") },
+                                    colors = chipColors,
+                                    border = chipBorder
+                                )
+                            }
                             AssistChip(
-                                onClick = onSyncBookings,
-                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("Sync Bookings") },
-                                colors = chipColors,
-                                border = chipBorder,
-                                modifier = Modifier.testTag("quick_action_sync_bookings")
-                            )
-                        }
-                        if (user?.can("crm.manage") == true) {
-                            AssistChip(
-                                onClick = onAddCustomer,
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("Add Customer") },
-                                colors = chipColors,
-                                border = chipBorder,
-                                modifier = Modifier.testTag("quick_action_add_customer")
-                            )
-                            AssistChip(
-                                onClick = onCreateQuotation,
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("New Quotation") },
-                                colors = chipColors,
-                                border = chipBorder,
-                                modifier = Modifier.testTag("quick_action_new_quote")
-                            )
-                        }
-                        if (user?.can("invoices.manage") == true) {
-                            AssistChip(
-                                onClick = onNavigateQuickInvoice,
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Bolt,
-                                        contentDescription = null,
-                                        tint = GoldAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                label = { Text("Quick Invoice", fontWeight = FontWeight.SemiBold) },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = ForestGreen,
-                                    labelColor = PureWhite,
-                                    leadingIconContentColor = GoldAccent
-                                ),
-                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
-                                modifier = Modifier.testTag("quick_action_quick_invoice")
-                            )
-                            AssistChip(
-                                onClick = onNavigateNewInvoice,
-                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("New Invoice") },
+                                onClick = onNavigateTimesheets,
+                                leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text("Timesheets") },
                                 colors = chipColors,
                                 border = chipBorder
                             )
                         }
-                        if (user?.can("reports.read") == true) {
-                            AssistChip(
-                                onClick = onNavigateAnalytics,
-                                leadingIcon = { Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                label = { Text("Reports & GST") },
-                                colors = chipColors,
-                                border = chipBorder
-                            )
-                        }
-                        AssistChip(
-                            onClick = onNavigateTimesheets,
-                            leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("Timesheets") },
-                            colors = chipColors,
-                            border = chipBorder
-                        )
                     }
                 }
 

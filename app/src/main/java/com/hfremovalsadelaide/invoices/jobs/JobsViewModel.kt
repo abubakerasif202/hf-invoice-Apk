@@ -82,6 +82,9 @@ data class JobsUiState(
                 (job.pickup?.lowercase()?.contains(q) == true) ||
                 (job.destination?.lowercase()?.contains(q) == true) ||
                 (job.reference?.lowercase()?.contains(q) == true) ||
+                (job.customerPhone?.contains(q) == true) ||
+                (q.any { it.isDigit() } && q.all { it.isDigit() || it in " +()-" } &&
+                    job.customerPhone?.filter { it.isDigit() }?.contains(q.filter { it.isDigit() }) == true) ||
                 (job.serviceDate?.lowercase()?.contains(q) == true) ||
                 (job.truck?.lowercase()?.contains(q) == true) ||
                 job.assignees.any { it.lowercase().contains(q) }

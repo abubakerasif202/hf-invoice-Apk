@@ -15,9 +15,9 @@ val GoldShimmer = Color(0xFFE3C47C)
 
 val PureWhite = Color(0xFFFFFFFF)
 val WarmWhite = Color(0xFFFFFDF8)      // Warm ivory card surface
-val SageSurface = Color(0xFFF5F1E7)    // Warm ivory canvas background
+val SageSurface = Color(0xFFF7F5EF)    // Warm ivory canvas background
 val IvoryContainer = Color(0xFFECE6D8) // Warm ivory subtle container
-val SageOutline = Color(0xFFDFD8C8)    // Warm stone hairline border
+val SageOutline = Color(0xFFD8D5CB)    // Warm stone hairline border
 val DeepInk = Color(0xFF171E1C)        // Rich charcoal typography
 val MutedSage = Color(0xFF56635E)      // Refined secondary ink
 
@@ -34,7 +34,7 @@ val DarkSurfaceElevated = Color(0xFF212825) // Charcoal raised surface variant
 val DarkOutline = Color(0xFF2E3834)         // Subtle charcoal border
 val DarkInk = Color(0xFFF3F2EC)             // Warm off-white primary ink
 val DarkMutedInk = Color(0xFFA7B3AE)        // Soft silver-sage secondary ink
-val DarkForestPrimary = Color(0xFF349A7A)   // Luminous emerald-forest on dark
+val DarkForestPrimary = Color(0xFF61C5A2)   // Luminous emerald-forest on dark
 val DarkGoldAccent = Color(0xFFD8B160)      // Champagne gold on dark
 val DarkError = Color(0xFFF29B95)
 val DarkErrorContainer = Color(0xFF4B1D19)
