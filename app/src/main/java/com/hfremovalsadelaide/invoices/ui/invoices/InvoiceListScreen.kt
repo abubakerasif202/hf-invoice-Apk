@@ -302,7 +302,15 @@ fun InvoiceListScreen(
 
                             if (filtered.isEmpty()) {
                                 item(key = "empty_state") {
-                                    EmptyInvoicesCard(onCreateInvoiceClick = onCreateInvoiceClick)
+                                    EmptyInvoicesCard(
+                                        onCreateInvoiceClick = onCreateInvoiceClick,
+                                        canCreate = canWriteInvoices,
+                                        filtered = uiState.searchQuery.isNotBlank() || uiState.selectedStatusFilter != null,
+                                        onClearFilters = {
+                                            onSearchQueryChanged("")
+                                            onStatusFilterSelected(null)
+                                        }
+                                    )
                                 }
                             } else {
                                 items(items = filtered, key = { it.id }) { invoice ->
@@ -882,7 +890,12 @@ private fun statusBadgeColors(status: InvoiceStatus): StatusBadgePalette = when 
 }
 
 @Composable
-private fun EmptyInvoicesCard(onCreateInvoiceClick: () -> Unit) {
+private fun EmptyInvoicesCard(
+    onCreateInvoiceClick: () -> Unit,
+    canCreate: Boolean,
+    filtered: Boolean,
+    onClearFilters: () -> Unit
+) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
@@ -896,19 +909,21 @@ private fun EmptyInvoicesCard(onCreateInvoiceClick: () -> Unit) {
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
-            Text(stringResource(id = R.string.invoices_empty_title), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+            Text(if (filtered) "No matching invoices" else stringResource(id = R.string.invoices_empty_title), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(6.dp))
-            Text(stringResource(id = R.string.invoices_empty_message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(if (filtered) "Try another search or reset your filters." else if (!canCreate) "Invoices will appear here when available." else stringResource(id = R.string.invoices_empty_message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(20.dp))
-            Button(
-                onClick = onCreateInvoiceClick,
+            if (filtered || canCreate) Button(
+                onClick = if (filtered) onClearFilters else onCreateInvoiceClick,
                 colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite),
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(id = R.string.invoices_fab_create))
+                if (!filtered) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (filtered) "Reset filters" else stringResource(id = R.string.invoices_fab_create))
             }
         }
     }

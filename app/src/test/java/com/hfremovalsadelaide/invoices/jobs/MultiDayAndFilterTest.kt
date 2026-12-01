@@ -118,4 +118,19 @@ class MultiDayAndFilterTest {
         val highMid = job("h", start = "2026-11-25T02:00:00Z", end = "2026-11-25T05:00:00Z", priority = JobPriority.HIGH)
         assertEquals(listOf("u", "h", "n"), DispatchLogic.laneOrder(listOf(normalEarly, highMid, urgentLate)).map { it.id })
     }
+
+    @Test
+    fun `booking search matches phone digits regardless of punctuation`() {
+        val target = job("a").copy(customerPhone = "0412 345 678")
+        val other = job("b").copy(customerPhone = "0499 111 222")
+        val snapshot = JobsSnapshot(
+            listOf(target, other), emptySet(), emptySet(), emptySet(), emptySet(),
+            emptySet(), emptySet(), emptyList(), true, null, null
+        )
+        val state = JobsUiState(snapshot = snapshot)
+        assertEquals(listOf(target), state.copy(searchQuery = "0412345678").filteredJobs())
+        assertEquals(listOf(target), state.copy(searchQuery = "345-678").filteredJobs())
+        assertEquals(emptyList<Job>(), state.copy(searchQuery = "99999").filteredJobs())
+        assertEquals(listOf(target, other), state.copy(searchQuery = " ").filteredJobs())
+    }
 }

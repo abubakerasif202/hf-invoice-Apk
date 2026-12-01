@@ -12,7 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.hfremovalsadelaide.invoices.ui.theme.SageOutline
+import androidx.compose.material3.MaterialTheme
 
 /**
  * Single, stable layout used on every screen size.
@@ -36,7 +36,7 @@ fun AdaptiveShellFrame(
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .background(SageOutline)
+                    .background(MaterialTheme.colorScheme.outlineVariant)
                     .padding(end = 1.dp)
             )
         }

@@ -9,7 +9,7 @@ Android app for **HF Removals Adelaide**, built with Kotlin, Jetpack Compose and
 | Backend (source of truth) | `https://hf-invoice-generator.vercel.app` |
 | minSdk / targetSdk | 24 (Android 7.0) / 36 |
 | compileSdk | 37.1 |
-| Toolchain | AGP 9.5.2, Kotlin 2.4.21, Gradle 9.9.2 (via wrapper), JDK 21 |
+| Toolchain | AGP 9.1.1, Kotlin 2.4.21, Gradle 9.3.1 (via wrapper), JDK 21 |
 
 ## How it works
 

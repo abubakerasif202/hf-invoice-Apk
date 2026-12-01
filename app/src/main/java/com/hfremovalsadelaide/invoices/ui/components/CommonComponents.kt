@@ -183,7 +183,11 @@ fun OfflineAndSyncBanner(
                         )
                     }
                 }
-                if (!isOffline && pendingCount > 0) {
+                if (conflictCount > 0) {
+                    TextButton(onClick = onOpenQueue) {
+                        Text("Review", color = fg, fontWeight = FontWeight.Bold)
+                    }
+                } else if (!isOffline && pendingCount > 0) {
                     TextButton(onClick = onSyncNow, enabled = !syncBusy) {
                         Text(if (syncBusy) "Syncing…" else "Sync", color = fg, fontWeight = FontWeight.Bold)
                     }
