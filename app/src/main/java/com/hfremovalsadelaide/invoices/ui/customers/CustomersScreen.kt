@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -84,8 +85,13 @@ import com.hfremovalsadelaide.invoices.ui.PlatformViewModel
 import com.hfremovalsadelaide.invoices.ui.components.EmptyStateCard
 import com.hfremovalsadelaide.invoices.ui.components.HfSectionCard
 import com.hfremovalsadelaide.invoices.ui.components.StatusBadge
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import com.hfremovalsadelaide.invoices.ui.theme.ForestActive
+import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
+import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 
 private enum class CrmTab(val label: String) {
@@ -211,31 +217,39 @@ fun CustomersScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ForestGreen)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Customers & Quotes",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = PureWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Directory, Quote Pipeline & Customer Portal",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GoldAccent
-                        )
-                    }
-                    IconButton(onClick = { platformViewModel.loadCrm() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh CRM", tint = PureWhite)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(ForestCanopy, ForestGreen, ForestActive)))
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Customers & Quotes",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = PureWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Directory, Quote Pipeline & Customer Portal",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = GoldShimmer
+                            )
+                        }
+                        IconButton(onClick = { platformViewModel.loadCrm() }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh CRM", tint = PureWhite)
+                        }
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Brush.horizontalGradient(listOf(GoldAccent.copy(alpha = 0.35f), GoldAccent, GoldAccent.copy(alpha = 0.35f))))
+                )
             }
 
             Row(
@@ -271,6 +285,7 @@ fun CustomersScreen(
                         placeholder = { Text("Search customers by name, phone, email, address") },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -299,52 +314,83 @@ fun CustomersScreen(
                                     it.customerName?.equals(customer.name, ignoreCase = true) == true
                                 }
                                 val returning = jobsLoaded && invoicesLoaded && pastInvoicesCount + pastJobsCount > 1
+                                val initials = remember(customer.name) {
+                                    customer.name.trim().split(Regex("\\s+")).take(2)
+                                        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                        .joinToString("")
+                                        .ifBlank { "?" }
+                                }
                                 Card(
+                                    shape = MaterialTheme.shapes.medium,
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { selectedCustomer = customer }
                                 ) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(42.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (returning) MaterialTheme.colorScheme.secondaryContainer
+                                                    else MaterialTheme.colorScheme.primaryContainer
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Text(
-                                                customer.name,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.primary,
+                                                text = initials,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (returning) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
                                                 fontWeight = FontWeight.Bold
                                             )
-                                            if (returning) {
-                                                StatusBadge(
-                                                    label = "Returning",
-                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    customer.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (returning) {
+                                                    StatusBadge(
+                                                        label = "Returning",
+                                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                    )
+                                                }
+                                            }
+                                            if (customer.phone.isNotBlank() || customer.email.isNotBlank()) {
+                                                Text(
+                                                    listOf(customer.phone, customer.email).filter { it.isNotBlank() }.joinToString(" · "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
                                                 )
                                             }
-                                        }
-                                        if (customer.phone.isNotBlank() || customer.email.isNotBlank()) {
+                                            if (customer.address.isNotBlank()) {
+                                                Text(
+                                                    customer.address,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             Text(
-                                                listOf(customer.phone, customer.email).filter { it.isNotBlank() }.joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
-                                        if (customer.address.isNotBlank()) {
-                                            Text(
-                                                customer.address,
-                                                style = MaterialTheme.typography.bodySmall,
+                                                customerActivityLine(
+                                                    jobs = pastJobsCount.takeIf { jobsLoaded },
+                                                    invoices = pastInvoicesCount.takeIf { invoicesLoaded },
+                                                    kind = customer.kind
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Text(
-                                            customerActivityLine(
-                                                jobs = pastJobsCount.takeIf { jobsLoaded },
-                                                invoices = pastInvoicesCount.takeIf { invoicesLoaded },
-                                                kind = customer.kind
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }

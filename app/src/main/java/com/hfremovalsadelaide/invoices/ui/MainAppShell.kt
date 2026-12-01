@@ -1,6 +1,11 @@
 package com.hfremovalsadelaide.invoices.ui
 
 import android.app.Activity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,7 +84,11 @@ import com.hfremovalsadelaide.invoices.jobs.JobsViewModel
 import com.hfremovalsadelaide.invoices.network.NetworkMonitor
 import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
+import com.hfremovalsadelaide.invoices.data.InvoiceApiRepository
+import com.hfremovalsadelaide.invoices.data.PreviewDemoRepository
 import com.hfremovalsadelaide.invoices.data.QuoteDraftStore
+import com.hfremovalsadelaide.invoices.data.SwitchableInvoiceRepository
+import com.hfremovalsadelaide.invoices.data.SwitchableJobsGateway
 import com.hfremovalsadelaide.invoices.pdf.DownloadedDocument
 import com.hfremovalsadelaide.invoices.pdf.PdfActions
 import com.hfremovalsadelaide.invoices.security.TrustedOriginPolicy
@@ -87,6 +96,7 @@ import com.hfremovalsadelaide.invoices.settings.AppSettings
 import com.hfremovalsadelaide.invoices.ui.auth.BrandedSignInScreen
 import com.hfremovalsadelaide.invoices.ui.auth.SignInModalSheet
 import com.hfremovalsadelaide.invoices.ui.components.DownloadProgressBanner
+import com.hfremovalsadelaide.invoices.ui.components.PreviewDemoModeBanner
 import com.hfremovalsadelaide.invoices.ui.components.WorkspaceDocumentSheets
 import com.hfremovalsadelaide.invoices.ui.components.SettingsSheet
 import com.hfremovalsadelaide.invoices.ui.customers.CrmLaunchIntent
@@ -98,6 +108,7 @@ import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesEvent
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesLoadState
 import com.hfremovalsadelaide.invoices.ui.invoices.InvoicesViewModel
 import com.hfremovalsadelaide.invoices.ui.invoices.PendingPaymentRequests
+import com.hfremovalsadelaide.invoices.ui.invoices.QuickInvoiceForm
 import com.hfremovalsadelaide.invoices.ui.jobs.JobsTab
 import com.hfremovalsadelaide.invoices.ui.jobs.clearCameraCaptures
 import com.hfremovalsadelaide.invoices.ui.more.MoreRouterScreen
@@ -105,6 +116,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 
 enum class AppDestination(
@@ -163,13 +175,28 @@ fun MainAppShell(
     val encryptedStore = remember { EncryptedStore(appContext) }
     val syncQueue = remember { OfflineSyncQueue.forApplication(appContext) }
 
+    val demoActiveRef = remember { AtomicBoolean(false) }
+    val demoJobsGateway = remember {
+        if (PreviewDemoRepository.isAvailable) PreviewDemoRepository.createDemoJobsGateway() else null
+    }
+    val demoInvoiceRepo = remember {
+        if (PreviewDemoRepository.isAvailable) PreviewDemoRepository.createDemoInvoiceRepository() else null
+    }
+
     val invoiceVm: InvoicesViewModel = invoicesViewModel ?: viewModel(
         factory = viewModelFactory {
             initializer {
+                val repo = if (demoInvoiceRepo != null) {
+                    SwitchableInvoiceRepository(InvoiceApiRepository(), demoInvoiceRepo) { demoActiveRef.get() }
+                } else {
+                    InvoiceApiRepository()
+                }
                 InvoicesViewModel(
+                    repository = repo,
                     pendingPayments = PendingPaymentRequests(encryptedStore) {
-                        AuthRepository.readCachedUser(encryptedStore)?.id
-                    }
+                        if (demoActiveRef.get()) null else AuthRepository.readCachedUser(encryptedStore)?.id
+                    },
+                    isDemoMode = { demoActiveRef.get() }
                 )
             }
         }
@@ -178,34 +205,43 @@ fun MainAppShell(
     val jobsViewModel: JobsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
+                val gateway = if (demoJobsGateway != null) {
+                    SwitchableJobsGateway(JobsApi, demoJobsGateway) { demoActiveRef.get() }
+                } else {
+                    JobsApi
+                }
                 JobsViewModel(
-                    gateway = JobsApi,
-                    onSnapshot = { JobsBackground.onSnapshot(appContext, it) },
+                    gateway = gateway,
+                    onSnapshot = { if (!demoActiveRef.get()) JobsBackground.onSnapshot(appContext, it) },
                     onAuthorizedSnapshot = { snapshot ->
-                        val account = AuthRepository.readCachedUser(encryptedStore)
-                        if (account != null && account.role.isWorkerOnly) {
-                            val authorizedJobIds = snapshot.jobs.filter { job ->
-                                job.assignmentDetails.orEmpty().any {
-                                    it.staffId == account.id && it.confirmationStatus == "confirmed"
-                                }
-                            }.map { it.id }.toSet()
-                            workspaceViewModel.purgeRevokedJobDocuments(account.id, authorizedJobIds)
+                        if (!demoActiveRef.get()) {
+                            val account = AuthRepository.readCachedUser(encryptedStore)
+                            if (account != null && account.role.isWorkerOnly) {
+                                val authorizedJobIds = snapshot.jobs.filter { job ->
+                                    job.assignmentDetails.orEmpty().any {
+                                        it.staffId == account.id && it.confirmationStatus == "confirmed"
+                                    }
+                                }.map { it.id }.toSet()
+                                workspaceViewModel.purgeRevokedJobDocuments(account.id, authorizedJobIds)
+                            }
                         }
                     },
-                    onPreferences = { JobsBackground.saveEnabled(appContext, it) },
+                    onPreferences = { if (!demoActiveRef.get()) JobsBackground.saveEnabled(appContext, it) },
                     syncQueue = syncQueue,
                     cacheRead = {
-                        AuthRepository.readCachedUser(encryptedStore)?.id?.let {
+                        if (demoActiveRef.get()) null else AuthRepository.readCachedUser(encryptedStore)?.id?.let {
                             encryptedStore.readText(AuthRepository.snapshotKey(it))
                         }
                     },
                     cacheWrite = { snapshot ->
-                        AuthRepository.readCachedUser(encryptedStore)?.id?.let {
-                            encryptedStore.writeText(AuthRepository.snapshotKey(it), snapshot)
+                        if (!demoActiveRef.get()) {
+                            AuthRepository.readCachedUser(encryptedStore)?.id?.let {
+                                encryptedStore.writeText(AuthRepository.snapshotKey(it), snapshot)
+                            }
                         }
                     },
-                    isNetworkAvailable = { networkMonitor.refreshNow() },
-                    scheduleOfflineSync = { OfflineSyncQueue.scheduleSync(appContext) }
+                    isNetworkAvailable = { demoActiveRef.get() || networkMonitor.refreshNow() },
+                    scheduleOfflineSync = { if (!demoActiveRef.get()) OfflineSyncQueue.scheduleSync(appContext) }
                 )
             }
         }
@@ -248,13 +284,18 @@ fun MainAppShell(
         onDispose { networkMonitor.stop() }
     }
 
-    LaunchedEffect(isConnected) {
-        platformViewModel.setOfflineStatus(!isConnected)
+    LaunchedEffect(platformState.demoMode) {
+        demoActiveRef.set(platformState.demoMode)
+    }
+
+    LaunchedEffect(isConnected, platformState.demoMode) {
+        platformViewModel.setOfflineStatus(!isConnected && !platformState.demoMode)
     }
 
     var currentDestination by rememberSaveable { mutableStateOf(AppDestination.DASHBOARD) }
     var activeMoreSection by rememberSaveable { mutableStateOf(MoreSection.HUB) }
     var showCreateInvoice by rememberSaveable { mutableStateOf(false) }
+    var showQuickInvoice by rememberSaveable { mutableStateOf(false) }
     var crmLaunchIntent by remember { mutableStateOf<CrmLaunchIntent?>(null) }
     var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var bypassToWebAuth by rememberSaveable { mutableStateOf(false) }
@@ -266,6 +307,22 @@ fun MainAppShell(
         scope.launch {
             shellSnackbarHostState.showSnackbar(resources.getString(messageId), duration = SnackbarDuration.Short)
         }
+    }
+    fun requestDocumentDownload(url: String, mimeType: String, openPrintImmediately: Boolean = false) {
+        if (platformState.demoMode) {
+            scope.launch {
+                shellSnackbarHostState.showSnackbar(
+                    message = "Interactive Preview — sample PDF/CSV export is disabled offline.",
+                    duration = SnackbarDuration.Short
+                )
+            }
+            return
+        }
+        workspaceViewModel.downloadAuthenticatedDocument(
+            url = url,
+            expectedMimeType = mimeType,
+            openPrintImmediately = openPrintImmediately
+        )
     }
     fun printDocument(document: DownloadedDocument) {
         val activity = context as? Activity
@@ -341,6 +398,7 @@ fun MainAppShell(
         if (initialJobId == null || platformState.user == null) return@LaunchedEffect
         currentDestination = AppDestination.JOBS
         showCreateInvoice = false
+        showQuickInvoice = false
         if (jobsReady) {
             jobsViewModel.openJob(initialJobId)
             onJobIntentConsumed()
@@ -374,6 +432,7 @@ fun MainAppShell(
                 is InvoicesEvent.InvoiceSaved -> {
                     webReloadSignal++
                     showCreateInvoice = false
+                    showQuickInvoice = false
                     currentDestination = AppDestination.INVOICES
                     val msgId = if (event.wasIssued) R.string.create_invoice_success_issued else R.string.create_invoice_success_draft
                     shellSnackbarHostState.showSnackbar(resources.getString(msgId), duration = SnackbarDuration.Short)
@@ -383,15 +442,43 @@ fun MainAppShell(
         }
     }
 
+    val triggerEnterDemo: (() -> Unit)? = if (PreviewDemoRepository.isAvailable) {
+        {
+            demoActiveRef.set(true)
+            bypassToWebAuth = false
+            showCreateInvoice = false
+            showQuickInvoice = false
+            currentDestination = AppDestination.DASHBOARD
+            activeMoreSection = MoreSection.HUB
+            platformViewModel.enterDemoMode {
+                jobsViewModel.load()
+                invoiceVm.loadInvoices(isPullRefresh = false)
+            }
+        }
+    } else null
+
+    val triggerExitDemo: () -> Unit = {
+        demoActiveRef.set(false)
+        showCreateInvoice = false
+        showQuickInvoice = false
+        showSettingsSheet = false
+        bypassToWebAuth = false
+        jobsViewModel.resetAccountState()
+        invoiceVm.resetAccountState()
+        platformViewModel.exitDemoMode()
+    }
+
     // Native gated login when completely signed out (unless opening Classic Web Workspace for admin web sign-in)
     if (platformState.checkingSession && platformState.user != null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         return
     }
-    if (platformState.authRequired && platformState.user == null && !bypassToWebAuth) {
+    if (platformState.user == null && !bypassToWebAuth && (platformState.authRequired || platformState.checkingSession)) {
         BrandedSignInScreen(
             busy = platformState.authBusy,
             error = platformState.authError,
+            checkingSession = platformState.checkingSession,
+            onEnterDemoMode = triggerEnterDemo,
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()
@@ -430,11 +517,12 @@ fun MainAppShell(
                         modifier = Modifier.fillMaxHeight().statusBarsPadding().testTag("adaptive_navigation_rail")
                     ) {
                         visibleTabs.forEach { destination ->
-                            val selected = currentDestination == destination && !showCreateInvoice
+                            val selected = currentDestination == destination && !showCreateInvoice && !showQuickInvoice
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
                                     showCreateInvoice = false
+                                    showQuickInvoice = false
                                     if (currentDestination == AppDestination.MORE && activeMoreSection == MoreSection.WORKSPACE && destination != AppDestination.MORE) {
                                         platformViewModel.refreshSession()
                                     }
@@ -457,19 +545,21 @@ fun MainAppShell(
                 },
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outline))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(GoldAccent.copy(alpha = 0.28f)))
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.primary,
+                            tonalElevation = 0.dp,
                             windowInsets = WindowInsets.navigationBars,
                             modifier = Modifier.testTag("adaptive_navigation_bar")
                         ) {
                             visibleTabs.forEach { destination ->
-                                val selected = currentDestination == destination && !showCreateInvoice
+                                val selected = currentDestination == destination && !showCreateInvoice && !showQuickInvoice
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = {
                                         showCreateInvoice = false
+                                        showQuickInvoice = false
                                         if (currentDestination == AppDestination.MORE && activeMoreSection == MoreSection.WORKSPACE && destination != AppDestination.MORE) {
                                             platformViewModel.refreshSession()
                                         }
@@ -502,254 +592,302 @@ fun MainAppShell(
                     }
                 }
             ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    if (showCreateInvoice) {
-                        CreateInvoiceScreen(
-                            formState = invoicesState.form,
-                            availableCustomers = invoicesState.availableCustomers,
-                            onSelectCustomer = invoiceVm::onSelectExistingCustomer,
-                            onCustomerNameChanged = invoiceVm::onCustomerNameChanged,
-                            onCustomerAddressChanged = invoiceVm::onCustomerAddressChanged,
-                            onServicesPerformedChanged = invoiceVm::onServicesPerformedChanged,
-                            onTotalAmountChanged = invoiceVm::onTotalAmountChanged,
-                            onIssueDateChanged = invoiceVm::onIssueDateChanged,
-                            onDueDateChanged = invoiceVm::onDueDateChanged,
-                            onIssueImmediatelyChanged = invoiceVm::onIssueImmediatelyChanged,
-                            onResetForm = invoiceVm::resetForm,
-                            onSubmit = invoiceVm::submitNewInvoice,
-                            onNavigateBack = { showCreateInvoice = false },
-                            onGoToSignIn = { platformViewModel.openSignInSheet() },
-                            availableRateCards = invoicesState.rateCards,
-                            onSegmentChanged = invoiceVm::onSegmentChanged,
-                            onRateCardSelected = invoiceVm::onRateCardSelected,
-                            onPickupChanged = invoiceVm::onPickupChanged,
-                            onDeliveryChanged = invoiceVm::onDeliveryChanged,
-                            onAddExtraItem = invoiceVm::addExtraItem,
-                            onRemoveExtraItem = invoiceVm::removeExtraItem,
-                            modifier = Modifier.fillMaxSize().zIndex(4f)
+                Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    if (platformState.demoMode) {
+                        PreviewDemoModeBanner(
+                            onExitDemo = triggerExitDemo,
+                            modifier = Modifier.statusBarsPadding()
                         )
-                    } else {
-                        when (currentDestination) {
-                            AppDestination.DASHBOARD -> DashboardScreen(
-                                platformState = platformState,
-                                jobsSnapshot = jobsState.snapshot,
-                                jobsLoading = jobsState.loading,
-                                onRefreshAll = {
-                                    jobsViewModel.load()
-                                    platformViewModel.preloadRoleSafeModules()
-                                },
-                                onOpenSignIn = { platformViewModel.openSignInSheet() },
-                                onOpenNotifications = {
-                                    currentDestination = AppDestination.MORE
-                                    activeMoreSection = MoreSection.NOTIFICATIONS
-                                },
-                                onOpenSettings = { showSettingsSheet = true },
-                                onSyncNow = {
-                                    platformViewModel.flushOfflineQueue { jobsViewModel.load() }
-                                },
-                                onOpenOfflineQueue = {
-                                    currentDestination = AppDestination.MORE
-                                    activeMoreSection = MoreSection.OFFLINE_QUEUE
-                                },
-                                onOpenJob = { jobId ->
-                                    currentDestination = AppDestination.JOBS
-                                    jobsViewModel.openJob(jobId)
-                                },
-                                onNavigateJobsDispatch = {
-                                    currentDestination = AppDestination.JOBS
-                                    if (RoleUiPolicy.canDispatch(platformState.user)) {
-                                        jobsViewModel.selectView(CalendarView.DISPATCH)
-                                    }
-                                },
-                                onNavigateNewInvoice = {
-                                    if (invoicesState.loadState !is InvoicesLoadState.Loaded) {
-                                        invoiceVm.loadInvoices(isPullRefresh = false)
-                                    }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        if (showQuickInvoice) {
+                            QuickInvoiceForm(
+                                formState = invoicesState.form,
+                                availableCustomers = invoicesState.availableCustomers,
+                                onSelectCustomer = invoiceVm::onSelectExistingCustomer,
+                                onCustomerNameChanged = invoiceVm::onCustomerNameChanged,
+                                onTotalAmountChanged = invoiceVm::onTotalAmountChanged,
+                                onInvoiceDateChanged = invoiceVm::onIssueDateChanged,
+                                onIssueImmediatelyChanged = invoiceVm::onIssueImmediatelyChanged,
+                                onResetForm = invoiceVm::resetForm,
+                                onSubmit = invoiceVm::submitQuickInvoice,
+                                onOpenFullInvoiceForm = {
+                                    showQuickInvoice = false
                                     showCreateInvoice = true
                                 },
-                                onNavigateAnalytics = {
-                                    currentDestination = AppDestination.MORE
-                                    activeMoreSection = MoreSection.ANALYTICS
-                                },
-                                onNavigateTimesheets = {
-                                    currentDestination = AppDestination.MORE
-                                    activeMoreSection = MoreSection.TIMESHEETS
-                                },
-                                onViewCalendar = {
-                                    currentDestination = AppDestination.JOBS
-                                    jobsViewModel.selectView(CalendarView.AGENDA)
-                                },
-                                onAddCustomer = {
-                                    crmLaunchIntent = CrmLaunchIntent.ADD_CUSTOMER
-                                    currentDestination = AppDestination.CUSTOMERS
-                                },
-                                onCreateQuotation = {
-                                    crmLaunchIntent = CrmLaunchIntent.CREATE_QUOTE
-                                    currentDestination = AppDestination.CUSTOMERS
-                                },
-                                onSyncBookings = { jobsViewModel.syncCalendar() },
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            AppDestination.JOBS -> JobsTab(
-                                state = jobsState,
-                                viewModel = jobsViewModel,
                                 onGoToSignIn = { platformViewModel.openSignInSheet() },
-                                onDownloadCompletionPdf = { jobId, includePhotos ->
-                                    val photoQuery = if (includePhotos) "?photos=1" else ""
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/completion-pdf$photoQuery",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                onDownloadInventoryPdf = { jobId ->
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/inventory?format=pdf",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                onDownloadJobSheetPdf = { jobId ->
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/job-sheet",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                permissions = platformState.user?.permissions.orEmpty(),
-                                currentStaffId = platformState.user?.id,
-                                canDispatch = RoleUiPolicy.canDispatch(platformState.user),
-                                availableStaff = platformState.staff,
-                                availableVehicles = platformState.fleet?.vehicles.orEmpty(),
-                                dispatchBoard = platformState.dispatchBoard,
-                                allocationRecs = platformState.allocationRecs,
-                                onRequestRecommendations = platformViewModel::loadAllocationRecommendations,
-                                modifier = Modifier.fillMaxSize()
+                                onNavigateBack = { showQuickInvoice = false },
+                                modifier = Modifier.fillMaxSize().zIndex(4f)
                             )
-
-                            AppDestination.INVOICES -> InvoiceListScreen(
-                                uiState = invoicesState,
-                                savedDocumentsCount = workspaceState.savedDocuments.size,
-                                onRefresh = { isPull -> invoiceVm.loadInvoices(isPullRefresh = isPull) },
-                                onSearchQueryChanged = invoiceVm::onSearchQueryChanged,
-                                onStatusFilterSelected = invoiceVm::onStatusFilterSelected,
-                                onCreateInvoiceClick = { showCreateInvoice = true },
-                                onGoToSignInClick = { platformViewModel.openSignInSheet() },
-                                onDownloadPdfClick = { invoice ->
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/pdf/${invoice.id}",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                onPrintPdfClick = { invoice ->
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/pdf/${invoice.id}?inline",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = true
-                                    )
-                                },
-                                onSavedDocumentsClick = { workspaceViewModel.openSavedDocumentsSheet() },
-                                onNavigateBackToWorkspace = { currentDestination = AppDestination.DASHBOARD },
-                                onSelectInvoice = invoiceVm::selectInvoice,
-                                onRecordPayment = invoiceVm::recordPayment,
-                                onConfirmIdenticalPayment = invoiceVm::confirmIdenticalPayment,
-                                onCancelIdenticalPaymentReview = invoiceVm::cancelIdenticalPaymentReview,
-                                onClearPaymentError = invoiceVm::clearPaymentError,
-                                onMarkPaid = invoiceVm::markPaid,
-                                onVoidInvoice = invoiceVm::voidInvoice,
-                                onDuplicateInvoice = invoiceVm::duplicateInvoice,
-                                canWriteInvoices = RoleUiPolicy.canWriteInvoices(platformState.user),
-                                modifier = Modifier.fillMaxSize()
+                        } else if (showCreateInvoice) {
+                            CreateInvoiceScreen(
+                                formState = invoicesState.form,
+                                availableCustomers = invoicesState.availableCustomers,
+                                onSelectCustomer = invoiceVm::onSelectExistingCustomer,
+                                onCustomerNameChanged = invoiceVm::onCustomerNameChanged,
+                                onCustomerAddressChanged = invoiceVm::onCustomerAddressChanged,
+                                onServicesPerformedChanged = invoiceVm::onServicesPerformedChanged,
+                                onTotalAmountChanged = invoiceVm::onTotalAmountChanged,
+                                onIssueDateChanged = invoiceVm::onIssueDateChanged,
+                                onDueDateChanged = invoiceVm::onDueDateChanged,
+                                onIssueImmediatelyChanged = invoiceVm::onIssueImmediatelyChanged,
+                                onResetForm = invoiceVm::resetForm,
+                                onSubmit = invoiceVm::submitNewInvoice,
+                                onNavigateBack = { showCreateInvoice = false },
+                                onGoToSignIn = { platformViewModel.openSignInSheet() },
+                                availableRateCards = invoicesState.rateCards,
+                                onSegmentChanged = invoiceVm::onSegmentChanged,
+                                onRateCardSelected = invoiceVm::onRateCardSelected,
+                                onPickupChanged = invoiceVm::onPickupChanged,
+                                onDeliveryChanged = invoiceVm::onDeliveryChanged,
+                                onAddExtraItem = invoiceVm::addExtraItem,
+                                onRemoveExtraItem = invoiceVm::removeExtraItem,
+                                modifier = Modifier.fillMaxSize().zIndex(4f)
                             )
-
-                            AppDestination.CUSTOMERS -> CustomersScreen(
-                                platformState = platformState,
-                                platformViewModel = platformViewModel,
-                                allJobs = jobsState.snapshot?.jobs.orEmpty(),
-                                allInvoices = invoicesState.allInvoices,
-                                modifier = Modifier.fillMaxSize(),
-                                launchIntent = crmLaunchIntent,
-                                onLaunchIntentConsumed = { crmLaunchIntent = null },
-                                jobsLoaded = jobsState.snapshot != null,
-                                invoicesLoaded = invoicesState.loadState is InvoicesLoadState.Loaded,
-                                onDownloadQuotePdf = { quoteId, revisionId ->
-                                    val revSuffix = revisionId?.let { "?revisionId=$it" }.orEmpty()
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/quotes/$quoteId/pdf$revSuffix",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
+                        } else {
+                            AnimatedContent(
+                                targetState = currentDestination,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
                                 },
-                                onOpenConvertedJob = { jobId ->
-                                    jobsViewModel.load()
-                                    currentDestination = AppDestination.JOBS
-                                    jobsViewModel.openJob(jobId)
+                                label = "main_tab_transition",
+                                modifier = Modifier.fillMaxSize()
+                            ) { targetDestination ->
+                                when (targetDestination) {
+                                    AppDestination.DASHBOARD -> DashboardScreen(
+                                        platformState = platformState,
+                                        jobsSnapshot = jobsState.snapshot,
+                                        jobsLoading = jobsState.loading,
+                                        onRefreshAll = {
+                                            jobsViewModel.load()
+                                            platformViewModel.preloadRoleSafeModules()
+                                        },
+                                        onOpenSignIn = { platformViewModel.openSignInSheet() },
+                                        onOpenNotifications = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.NOTIFICATIONS
+                                        },
+                                        onOpenSettings = { showSettingsSheet = true },
+                                        onSyncNow = {
+                                            platformViewModel.flushOfflineQueue { jobsViewModel.load() }
+                                        },
+                                        onOpenOfflineQueue = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.OFFLINE_QUEUE
+                                        },
+                                        onOpenJob = { jobId ->
+                                            currentDestination = AppDestination.JOBS
+                                            jobsViewModel.openJob(jobId)
+                                        },
+                                        onNavigateJobsDispatch = {
+                                            currentDestination = AppDestination.JOBS
+                                            if (RoleUiPolicy.canDispatch(platformState.user)) {
+                                                jobsViewModel.selectView(CalendarView.DISPATCH)
+                                            }
+                                        },
+                                        onNavigateNewInvoice = {
+                                            if (invoicesState.loadState !is InvoicesLoadState.Loaded) {
+                                                invoiceVm.loadInvoices(isPullRefresh = false)
+                                            }
+                                            showQuickInvoice = false
+                                            showCreateInvoice = true
+                                        },
+                                        onNavigateQuickInvoice = {
+                                            if (invoicesState.loadState !is InvoicesLoadState.Loaded) {
+                                                invoiceVm.loadInvoices(isPullRefresh = false)
+                                            }
+                                            showCreateInvoice = false
+                                            showQuickInvoice = true
+                                        },
+                                        onNavigateAnalytics = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.ANALYTICS
+                                        },
+                                        onNavigateTimesheets = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.TIMESHEETS
+                                        },
+                                        onViewCalendar = {
+                                            currentDestination = AppDestination.JOBS
+                                            jobsViewModel.selectView(CalendarView.AGENDA)
+                                        },
+                                        onAddCustomer = {
+                                            crmLaunchIntent = CrmLaunchIntent.ADD_CUSTOMER
+                                            currentDestination = AppDestination.CUSTOMERS
+                                        },
+                                        onCreateQuotation = {
+                                            crmLaunchIntent = CrmLaunchIntent.CREATE_QUOTE
+                                            currentDestination = AppDestination.CUSTOMERS
+                                        },
+                                        onSyncBookings = { jobsViewModel.syncCalendar() },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    AppDestination.JOBS -> JobsTab(
+                                        state = jobsState,
+                                        viewModel = jobsViewModel,
+                                        onGoToSignIn = { platformViewModel.openSignInSheet() },
+                                        onDownloadCompletionPdf = { jobId, includePhotos ->
+                                            val photoQuery = if (includePhotos) "?photos=1" else ""
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/completion-pdf$photoQuery",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onDownloadInventoryPdf = { jobId ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/inventory?format=pdf",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onDownloadJobSheetPdf = { jobId ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/jobs/$jobId/job-sheet",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        permissions = platformState.user?.permissions.orEmpty(),
+                                        currentStaffId = platformState.user?.id,
+                                        canDispatch = RoleUiPolicy.canDispatch(platformState.user),
+                                        availableStaff = platformState.staff,
+                                        availableVehicles = platformState.fleet?.vehicles.orEmpty(),
+                                        dispatchBoard = platformState.dispatchBoard,
+                                        allocationRecs = platformState.allocationRecs,
+                                        onRequestRecommendations = platformViewModel::loadAllocationRecommendations,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    AppDestination.INVOICES -> InvoiceListScreen(
+                                        uiState = invoicesState,
+                                        savedDocumentsCount = workspaceState.savedDocuments.size,
+                                        onRefresh = { isPull -> invoiceVm.loadInvoices(isPullRefresh = isPull) },
+                                        onSearchQueryChanged = invoiceVm::onSearchQueryChanged,
+                                        onStatusFilterSelected = invoiceVm::onStatusFilterSelected,
+                                        onCreateInvoiceClick = { showCreateInvoice = true },
+                                        onGoToSignInClick = { platformViewModel.openSignInSheet() },
+                                        onDownloadPdfClick = { invoice ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/pdf/${invoice.id}",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onPrintPdfClick = { invoice ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/pdf/${invoice.id}?inline",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = true
+                                            )
+                                        },
+                                        onSavedDocumentsClick = { workspaceViewModel.openSavedDocumentsSheet() },
+                                        onNavigateBackToWorkspace = { currentDestination = AppDestination.DASHBOARD },
+                                        onSelectInvoice = invoiceVm::selectInvoice,
+                                        onRecordPayment = invoiceVm::recordPayment,
+                                        onConfirmIdenticalPayment = invoiceVm::confirmIdenticalPayment,
+                                        onCancelIdenticalPaymentReview = invoiceVm::cancelIdenticalPaymentReview,
+                                        onClearPaymentError = invoiceVm::clearPaymentError,
+                                        onMarkPaid = invoiceVm::markPaid,
+                                        onVoidInvoice = invoiceVm::voidInvoice,
+                                        onDuplicateInvoice = invoiceVm::duplicateInvoice,
+                                        onQuickInvoiceClick = {
+                                            showCreateInvoice = false
+                                            showQuickInvoice = true
+                                        },
+                                        canWriteInvoices = RoleUiPolicy.canWriteInvoices(platformState.user),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    AppDestination.CUSTOMERS -> CustomersScreen(
+                                        platformState = platformState,
+                                        platformViewModel = platformViewModel,
+                                        allJobs = jobsState.snapshot?.jobs.orEmpty(),
+                                        allInvoices = invoicesState.allInvoices,
+                                        modifier = Modifier.fillMaxSize(),
+                                        launchIntent = crmLaunchIntent,
+                                        onLaunchIntentConsumed = { crmLaunchIntent = null },
+                                        jobsLoaded = jobsState.snapshot != null,
+                                        invoicesLoaded = invoicesState.loadState is InvoicesLoadState.Loaded,
+                                        onDownloadQuotePdf = { quoteId, revisionId ->
+                                            val revSuffix = revisionId?.let { "?revisionId=$it" }.orEmpty()
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/quotes/$quoteId/pdf$revSuffix",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onOpenConvertedJob = { jobId ->
+                                            jobsViewModel.load()
+                                            currentDestination = AppDestination.JOBS
+                                            jobsViewModel.openJob(jobId)
+                                        }
+                                    )
+
+                                    AppDestination.MORE -> MoreRouterScreen(
+                                        section = activeMoreSection,
+                                        platformState = platformState,
+                                        platformViewModel = platformViewModel,
+                                        onSelectSection = {
+                                            if (activeMoreSection == MoreSection.WORKSPACE && it != MoreSection.WORKSPACE) {
+                                                platformViewModel.refreshSession()
+                                            }
+                                            activeMoreSection = it
+                                        },
+                                        onOpenSettings = { showSettingsSheet = true },
+                                        onDownloadCsvExport = {
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/export?format=csv",
+                                                mimeType = "text/csv",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onDownloadStatementPdf = { statementId ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/timesheets/statements/$statementId/pdf",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        onOpenJob = { jobId ->
+                                            currentDestination = AppDestination.JOBS
+                                            jobsViewModel.openJob(jobId)
+                                        },
+                                        assignedJobs = jobsState.snapshot?.jobs.orEmpty(),
+                                        onRespondAssignment = { jobId, decision ->
+                                            jobsViewModel.respondAssignment(jobId, decision, "")
+                                        },
+                                        onDownloadDocument = { url, mimeType ->
+                                            val fullUrl = if (url.startsWith("http")) url else "${TrustedOriginPolicy.PRODUCTION_URL}$url"
+                                            requestDocumentDownload(
+                                                url = fullUrl,
+                                                mimeType = mimeType,
+                                                openPrintImmediately = false
+                                            )
+                                        },
+                                        workspaceContent = {
+                                            WorkspaceScreen(
+                                                viewModel = workspaceViewModel,
+                                                isActiveTab = true,
+                                                externalReloadSignal = webReloadSignal,
+                                                applyNavigationBarPadding = useNavigationRail
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
-                            )
-
-                            AppDestination.MORE -> MoreRouterScreen(
-                                section = activeMoreSection,
-                                platformState = platformState,
-                                platformViewModel = platformViewModel,
-                                onSelectSection = {
-                                    if (activeMoreSection == MoreSection.WORKSPACE && it != MoreSection.WORKSPACE) {
-                                        platformViewModel.refreshSession()
-                                    }
-                                    activeMoreSection = it
-                                },
-                                onOpenSettings = { showSettingsSheet = true },
-                                onDownloadCsvExport = {
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/export?format=csv",
-                                        expectedMimeType = "text/csv",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                onDownloadStatementPdf = { statementId ->
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/timesheets/statements/$statementId/pdf",
-                                        expectedMimeType = "application/pdf",
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                onOpenJob = { jobId ->
-                                    currentDestination = AppDestination.JOBS
-                                    jobsViewModel.openJob(jobId)
-                                },
-                                assignedJobs = jobsState.snapshot?.jobs.orEmpty(),
-                                onRespondAssignment = { jobId, decision ->
-                                    jobsViewModel.respondAssignment(jobId, decision, "")
-                                },
-                                onDownloadDocument = { url, mimeType ->
-                                    val fullUrl = if (url.startsWith("http")) url else "${TrustedOriginPolicy.PRODUCTION_URL}$url"
-                                    workspaceViewModel.downloadAuthenticatedDocument(
-                                        url = fullUrl,
-                                        expectedMimeType = mimeType,
-                                        openPrintImmediately = false
-                                    )
-                                },
-                                workspaceContent = {
-                                    WorkspaceScreen(
-                                        viewModel = workspaceViewModel,
-                                        isActiveTab = true,
-                                        externalReloadSignal = webReloadSignal,
-                                        applyNavigationBarPadding = useNavigationRail
-                                    )
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            }
                         }
-                    }
 
-                    DownloadProgressBanner(
-                        visible = workspaceState.isDownloading,
-                        statusText = stringResource(id = workspaceState.downloadStatusResId),
-                        progress = workspaceState.downloadProgress?.fraction,
-                        onCancel = { workspaceViewModel.cancelDownload() },
-                        modifier = Modifier.align(Alignment.BottomCenter).zIndex(5f)
-                    )
+                        DownloadProgressBanner(
+                            visible = workspaceState.isDownloading,
+                            statusText = stringResource(id = workspaceState.downloadStatusResId),
+                            progress = workspaceState.downloadProgress?.fraction,
+                            onCancel = { workspaceViewModel.cancelDownload() },
+                            modifier = Modifier.align(Alignment.BottomCenter).zIndex(5f)
+                        )
+                    }
                 }
             }
         }
@@ -774,11 +912,16 @@ fun MainAppShell(
             themeMode = themeMode,
             onThemeModeChange = { appSettings.setThemeMode(it) },
             currentUser = platformState.user,
+            isDemoMode = platformState.demoMode,
             onSignInClick = { platformViewModel.openSignInSheet() },
             onSignOutClick = {
-                bypassToWebAuth = false
-                showSettingsSheet = false
-                platformViewModel.logout()
+                if (platformState.demoMode) {
+                    triggerExitDemo()
+                } else {
+                    bypassToWebAuth = false
+                    showSettingsSheet = false
+                    platformViewModel.logout()
+                }
             }
         )
     }
@@ -787,6 +930,7 @@ fun MainAppShell(
         SignInModalSheet(
             busy = platformState.authBusy,
             error = platformState.authError,
+            onEnterDemoMode = if (!platformState.demoMode) triggerEnterDemo else null,
             onLoginStaff = { email, pwd ->
                 platformViewModel.loginStaff(email, pwd) {
                     jobsViewModel.load()

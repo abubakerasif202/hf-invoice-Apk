@@ -132,11 +132,15 @@ object ApiClient {
     }
 
     suspend fun clearSessionCookies() = withContext(Dispatchers.Main.immediate) {
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return@withContext
         suspendCancellableCoroutine { continuation ->
-            val cm = CookieManager.getInstance()
-            cm.removeAllCookies {
-                cm.flush()
-                continuation.resume(Unit)
+            runCatching {
+                cm.removeAllCookies {
+                    runCatching { cm.flush() }
+                    if (continuation.isActive) continuation.resume(Unit)
+                }
+            }.onFailure {
+                if (continuation.isActive) continuation.resume(Unit)
             }
         }
     }

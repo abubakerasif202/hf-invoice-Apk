@@ -33,7 +33,9 @@ object JobNotifier {
             description = "Upcoming jobs, schedule changes and sign-off reminders"
             lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
     }
 
     fun show(context: Context, key: String, category: NotificationCategory, job: Job) {

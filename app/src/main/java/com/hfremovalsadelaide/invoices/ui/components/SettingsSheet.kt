@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
@@ -60,6 +60,7 @@ fun SettingsSheet(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeModeChange: (ThemeMode) -> Unit = {},
     currentUser: SessionUser? = null,
+    isDemoMode: Boolean = false,
     onSignInClick: () -> Unit = {},
     onSignOutClick: () -> Unit = {}
 ) {
@@ -155,9 +156,9 @@ fun SettingsSheet(
                                     .fillMaxWidth()
                                     .testTag("settings_sign_out")
                             ) {
-                                Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.size(8.dp))
-                                Text("Sign out & wipe offline cache")
+                                Text(if (isDemoMode) "Exit Interactive Preview" else "Sign out & wipe offline cache")
                             }
                         }
                     }

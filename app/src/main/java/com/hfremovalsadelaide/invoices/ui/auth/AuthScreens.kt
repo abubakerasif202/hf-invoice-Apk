@@ -1,6 +1,7 @@
 package com.hfremovalsadelaide.invoices.ui.auth
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -33,10 +36,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,7 +56,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +72,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestActive
 import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
+import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 
 enum class AuthMode(val label: String) {
@@ -82,38 +91,71 @@ fun BrandedSignInScreen(
     onAcceptInvite: (token: String, password: String) -> Unit,
     onResetPassword: (token: String, newPassword: String) -> Unit,
     onUseLegacyWebLogin: () -> Unit = {},
+    checkingSession: Boolean = false,
+    onEnterDemoMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(ForestCanopy, ForestGreen, ForestActive)))
-            .imePadding()
-            .padding(20.dp),
-        contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 460.dp)
-                .testTag("sign_in_card")
-        ) {
-            SignInFormContent(
-                busy = busy,
-                error = error,
-                onLoginStaff = onLoginStaff,
-                onLoginAdmin = onLoginAdmin,
-                onAcceptInvite = onAcceptInvite,
-                onResetPassword = onResetPassword,
-                onUseLegacyWebLogin = onUseLegacyWebLogin,
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(22.dp)
+        // Subtle architectural champagne-gold geometric arcs in the background
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = GoldAccent.copy(alpha = 0.08f),
+                radius = size.minDimension * 0.58f,
+                center = Offset(size.width * 0.88f, size.height * 0.12f),
+                style = Stroke(width = 2.dp.toPx())
             )
+            drawCircle(
+                color = GoldShimmer.copy(alpha = 0.06f),
+                radius = size.minDimension * 0.42f,
+                center = Offset(size.width * 0.88f, size.height * 0.12f),
+                style = Stroke(width = 1.dp.toPx())
+            )
+            drawCircle(
+                color = GoldAccent.copy(alpha = 0.06f),
+                radius = size.minDimension * 0.64f,
+                center = Offset(size.width * 0.08f, size.height * 0.92f),
+                style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.6f)),
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .testTag("sign_in_card")
+            ) {
+                SignInFormContent(
+                    busy = busy,
+                    error = error,
+                    checkingSession = checkingSession,
+                    onLoginStaff = onLoginStaff,
+                    onLoginAdmin = onLoginAdmin,
+                    onAcceptInvite = onAcceptInvite,
+                    onResetPassword = onResetPassword,
+                    onUseLegacyWebLogin = onUseLegacyWebLogin,
+                    onEnterDemoMode = onEnterDemoMode,
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp)
+                )
+            }
         }
     }
 }
@@ -128,6 +170,7 @@ fun SignInModalSheet(
     onAcceptInvite: (token: String, password: String) -> Unit,
     onResetPassword: (token: String, newPassword: String) -> Unit,
     onUseLegacyWebLogin: (() -> Unit)? = null,
+    onEnterDemoMode: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -139,11 +182,13 @@ fun SignInModalSheet(
         SignInFormContent(
             busy = busy,
             error = error,
+            checkingSession = false,
             onLoginStaff = onLoginStaff,
             onLoginAdmin = onLoginAdmin,
             onAcceptInvite = onAcceptInvite,
             onResetPassword = onResetPassword,
             onUseLegacyWebLogin = onUseLegacyWebLogin,
+            onEnterDemoMode = onEnterDemoMode,
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
@@ -159,11 +204,13 @@ fun SignInModalSheet(
 private fun SignInFormContent(
     busy: Boolean,
     error: String?,
+    checkingSession: Boolean,
     onLoginStaff: (email: String, password: String) -> Unit,
     onLoginAdmin: (password: String) -> Unit,
     onAcceptInvite: (token: String, password: String) -> Unit,
     onResetPassword: (token: String, newPassword: String) -> Unit,
     onUseLegacyWebLogin: (() -> Unit)? = null,
+    onEnterDemoMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var mode by rememberSaveable { mutableStateOf(AuthMode.STAFF) }
@@ -178,27 +225,57 @@ private fun SignInFormContent(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.hf_logo),
-                contentDescription = "HF Removals Adelaide",
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-            )
-            Column {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                color = ForestCanopy
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.hf_logo),
+                    contentDescription = "HF Removals Adelaide",
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "HF Removals Adelaide",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Operations, Dispatch & Workforce Portal",
+                    text = "Operations, Dispatch & Finance Suite",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (checkingSession) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Checking saved session…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             }
         }
 
@@ -211,6 +288,10 @@ private fun SignInFormContent(
                     selected = mode == m,
                     onClick = { mode = m },
                     label = { Text(m.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
                     modifier = Modifier.testTag("auth_mode_${m.name.lowercase()}")
                 )
             }
@@ -223,6 +304,7 @@ private fun SignInFormContent(
                     onValueChange = { email = it },
                     label = { Text("Work email") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next
@@ -270,6 +352,7 @@ private fun SignInFormContent(
                     onValueChange = { token = it },
                     label = { Text("Invitation token") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_token")
@@ -296,6 +379,7 @@ private fun SignInFormContent(
                     onValueChange = { token = it },
                     label = { Text("Reset token") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_token")
@@ -337,6 +421,7 @@ private fun SignInFormContent(
                 }
             },
             enabled = !busy,
+            shape = MaterialTheme.shapes.small,
             colors = ButtonDefaults.buttonColors(
                 containerColor = ForestGreen,
                 contentColor = PureWhite
@@ -358,6 +443,44 @@ private fun SignInFormContent(
                         AuthMode.RESET_PASSWORD -> "Update Password"
                     },
                     fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (onEnterDemoMode != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onEnterDemoMode,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.2.dp, GoldAccent),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("auth_enter_demo")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        text = "Explore Interactive Preview",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = "QA preview uses isolated synthetic Adelaide records — no production access, emails, or payments.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

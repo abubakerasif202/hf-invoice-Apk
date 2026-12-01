@@ -26,7 +26,7 @@ private val HFRemovalsLightColorScheme = lightColorScheme(
     onBackground = DeepInk,
     surface = WarmWhite,
     onSurface = DeepInk,
-    surfaceVariant = SageSurface,
+    surfaceVariant = IvoryContainer,
     onSurfaceVariant = MutedSage,
     outline = SageOutline,
     outlineVariant = SageOutline,
@@ -38,14 +38,14 @@ private val HFRemovalsLightColorScheme = lightColorScheme(
 
 private val HFRemovalsDarkColorScheme = darkColorScheme(
     primary = DarkForestPrimary,
-    onPrimary = PureWhite,
-    primaryContainer = ForestActive,
-    onPrimaryContainer = DarkInk,
+    onPrimary = DarkCanvas,
+    primaryContainer = Color(0xFF15382D),
+    onPrimaryContainer = Color(0xFFC9EFE2),
     secondary = DarkGoldAccent,
     onSecondary = DarkCanvas,
-    secondaryContainer = Color(0xFF3B2E14),
+    secondaryContainer = Color(0xFF332914),
     onSecondaryContainer = DarkGoldAccent,
-    tertiary = GoldAccent,
+    tertiary = GoldShimmer,
     onTertiary = DarkCanvas,
     background = DarkCanvas,
     onBackground = DarkInk,
@@ -62,9 +62,9 @@ private val HFRemovalsDarkColorScheme = darkColorScheme(
 )
 
 val HFRemovalsShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 

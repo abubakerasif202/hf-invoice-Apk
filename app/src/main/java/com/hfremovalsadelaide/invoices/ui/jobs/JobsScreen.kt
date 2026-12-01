@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -59,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,8 +90,11 @@ import com.hfremovalsadelaide.invoices.jobs.PillTone
 import com.hfremovalsadelaide.invoices.jobs.JobsSnapshot
 import com.hfremovalsadelaide.invoices.jobs.JobsUiState
 import com.hfremovalsadelaide.invoices.jobs.SignoffStatus
+import com.hfremovalsadelaide.invoices.ui.theme.ForestActive
+import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
+import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import androidx.compose.ui.text.style.TextOverflow
 import java.time.Duration
@@ -123,31 +131,45 @@ fun JobsScreen(
     var rescheduleTarget by remember { mutableStateOf<Job?>(null) }
 
     Column(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
-        Box(Modifier.fillMaxWidth().background(ForestGreen).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Jobs & Dispatch", style = MaterialTheme.typography.titleLarge, color = PureWhite, fontWeight = FontWeight.Bold)
-                    Text(
-                        when {
-                            snap == null -> "Loading bookings"
-                            state.isFromOfflineCache -> "Showing offline encrypted cache"
-                            !snap.calendarConnected -> "Google Calendar not connected"
-                            else -> "Calendar synced" + (snap.lastSyncedAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.let { " " + JobFormat.time(it) } ?: "")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GoldAccent
-                    )
-                }
-                if (state.loading || state.busy) CircularProgressIndicator(Modifier.size(24.dp), color = GoldAccent, strokeWidth = 2.dp)
-                IconButton(onClick = onOpenNotifications, modifier = Modifier.testTag("jobs_notifications_button")) {
-                    Icon(Icons.Filled.Notifications, contentDescription = "Job notification settings", tint = PureWhite)
-                }
-                if (canSyncCalendar) {
-                    IconButton(onClick = onSync, enabled = !state.busy, modifier = Modifier.testTag("jobs_sync_button")) {
-                        Icon(Icons.Filled.Sync, contentDescription = "Sync calendar", tint = PureWhite)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(ForestCanopy, ForestGreen, ForestActive)))
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Jobs & Dispatch", style = MaterialTheme.typography.titleLarge, color = PureWhite, fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                snap == null -> "Loading bookings"
+                                state.isFromOfflineCache -> "Showing offline encrypted cache"
+                                !snap.calendarConnected -> "Google Calendar not connected"
+                                else -> "Calendar synced" + (snap.lastSyncedAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.let { " " + JobFormat.time(it) } ?: "")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GoldShimmer
+                        )
+                    }
+                    if (state.loading || state.busy) CircularProgressIndicator(Modifier.size(24.dp), color = GoldAccent, strokeWidth = 2.dp)
+                    IconButton(onClick = onOpenNotifications, modifier = Modifier.testTag("jobs_notifications_button")) {
+                        Icon(Icons.Filled.Notifications, contentDescription = "Job notification settings", tint = PureWhite)
+                    }
+                    if (canSyncCalendar) {
+                        IconButton(onClick = onSync, enabled = !state.busy, modifier = Modifier.testTag("jobs_sync_button")) {
+                            Icon(Icons.Filled.Sync, contentDescription = "Sync calendar", tint = PureWhite)
+                        }
                     }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Brush.horizontalGradient(listOf(GoldAccent.copy(alpha = 0.35f), GoldAccent, GoldAccent.copy(alpha = 0.35f))))
+            )
         }
 
         when {
@@ -267,6 +289,7 @@ private fun JobsContent(
                     }
                 },
                 singleLine = true,
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth().testTag("jobs_search_input")
             )
         }
@@ -707,34 +730,107 @@ private fun EmptyText(text: String) = Text(text, color = MaterialTheme.colorSche
 
 @Composable
 fun JobCard(job: Job, onOpen: (String) -> Unit) {
+    val pill = JobStatusPill.forJob(job)
+    val railColor = when (pill.tone) {
+        PillTone.DANGER -> MaterialTheme.colorScheme.error
+        PillTone.ACTIVE -> GoldAccent
+        PillTone.SECONDARY -> MaterialTheme.colorScheme.secondary
+        PillTone.SUCCESS -> ForestGreen
+        PillTone.PRIMARY -> MaterialTheme.colorScheme.primary
+        PillTone.NEUTRAL -> MaterialTheme.colorScheme.outline
+    }
     Card(
         onClick = { onOpen(job.id) },
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth().testTag("job_card_${job.id}")
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(job.title.ifBlank { "Untitled booking" }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                StatusPill(job)
-            }
-            Text(JobFormat.scheduleText(job), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-            job.pickup?.let { Text("From: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
-            if (job.assignees.isNotEmpty() || !job.truck.isNullOrBlank()) {
-                Text(
-                    listOfNotNull(job.truck, job.assignees.takeIf { it.isNotEmpty() }?.joinToString()).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (job.notice) {
-                Text("Notice (not a job)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (job.bookingStatus != BookingStatus.CONFIRMED) {
-                Text(
-                    if (job.bookingStatus == BookingStatus.UNCONFIRMED) "Unconfirmed details" else "Booking not marked confirmed",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(railColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        job.title.ifBlank { "Untitled booking" },
+                        Modifier.weight(1f).padding(end = 8.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    StatusPill(job)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        JobFormat.scheduleText(job),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (!job.pickup.isNullOrBlank()) {
+                    val route = if (!job.destination.isNullOrBlank()) {
+                        "${job.pickup} → ${job.destination}"
+                    } else {
+                        "From: ${job.pickup}"
+                    }
+                    Text(
+                        route,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (job.assignees.isNotEmpty() || !job.truck.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalShipping,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            listOfNotNull(job.truck, job.assignees.takeIf { it.isNotEmpty() }?.joinToString()).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (job.notice) {
+                    Text("Notice (not a job)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (job.bookingStatus != BookingStatus.CONFIRMED) {
+                    Text(
+                        if (job.bookingStatus == BookingStatus.UNCONFIRMED) "Unconfirmed details" else "Booking not marked confirmed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
             }
         }
     }

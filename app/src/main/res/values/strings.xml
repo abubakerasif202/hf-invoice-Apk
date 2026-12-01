@@ -145,4 +145,17 @@
     <string name="validation_customer_address_required">Please enter the customer billing or service address.</string>
     <string name="validation_services_required">Please describe the services performed.</string>
     <string name="validation_amount_invalid">Enter a valid amount greater than $0.00.</string>
+    <string name="validation_invoice_date_invalid">Enter or pick a valid date (YYYY-MM-DD).</string>
+
+    <!-- Quick Invoice Form -->
+    <string name="quick_invoice_title">Quick Invoice</string>
+    <string name="quick_invoice_subtitle">Fast billing · HF Removals Adelaide</string>
+    <string name="quick_invoice_section_details">Invoice Details</string>
+    <string name="quick_invoice_field_date">Invoice date</string>
+    <string name="quick_invoice_field_date_hint">YYYY-MM-DD</string>
+    <string name="quick_invoice_pick_date_description">Choose invoice date from calendar</string>
+    <string name="quick_invoice_preview_eyebrow">LIVE INVOICE PREVIEW</string>
+    <string name="quick_invoice_open_full_form">Need line items or rate cards? Open Full Form</string>
+    <string name="quick_invoice_submit_issue">Issue Quick Invoice</string>
+    <string name="quick_invoice_submit_draft">Save Quick Draft</string>
 </resources>

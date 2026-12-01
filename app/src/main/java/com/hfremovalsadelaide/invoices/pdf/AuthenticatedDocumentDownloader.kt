@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 class AuthenticatedDocumentDownloader(
     private val context: Context,
     private val connectionFactory: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
-    private val cookieProvider: (String) -> String? = { CookieManager.getInstance().getCookie(it) },
+    private val cookieProvider: (String) -> String? = { runCatching { CookieManager.getInstance().getCookie(it) }.getOrNull() },
     private val accountId: () -> String? = EncryptedStore(context).let { store ->
         { AuthRepository.readCachedUser(store)?.id }
     },

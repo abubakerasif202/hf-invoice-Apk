@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -44,8 +47,78 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
+import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+
+@Composable
+fun PreviewDemoModeBanner(
+    onExitDemo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = ForestCanopy,
+        contentColor = PureWhite,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("preview_demo_banner")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(GoldAccent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Science,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Interactive Preview · Synthetic QA Data",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PureWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "No emails, calendar edits, or live payments are sent",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PureWhite.copy(alpha = 0.78f)
+                    )
+                }
+                TextButton(
+                    onClick = onExitDemo,
+                    modifier = Modifier.testTag("exit_demo_button")
+                ) {
+                    Text(
+                        text = "Exit",
+                        color = GoldAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(GoldAccent.copy(alpha = 0.45f))
+            )
+        }
+    }
+}
 
 @Composable
 fun OfflineAndSyncBanner(
@@ -131,9 +204,9 @@ fun SkeletonListPlaceholder(
 ) {
     val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
     val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        initialValue = 0.22f,
+        targetValue = 0.50f,
+        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
         label = "skeleton_alpha"
     )
     val shimmerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)
@@ -147,20 +220,33 @@ fun SkeletonListPlaceholder(
     ) {
         repeat(count) {
             Card(
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(16.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(shimmerColor)
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(shimmerColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(shimmerColor.copy(alpha = alpha * 0.8f))
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.85f)
@@ -170,7 +256,7 @@ fun SkeletonListPlaceholder(
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.4f)
+                            .fillMaxWidth(0.42f)
                             .height(12.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(shimmerColor)
@@ -191,6 +277,7 @@ fun EmptyStateCard(
     modifier: Modifier = Modifier
 ) {
     Card(
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth()
@@ -198,16 +285,24 @@ fun EmptyStateCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -225,9 +320,10 @@ fun EmptyStateCard(
                 Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = onAction,
+                    shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                 ) {
-                    Text(actionLabel)
+                    Text(actionLabel, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -242,18 +338,27 @@ fun HfSectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(GoldAccent)
+                )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,

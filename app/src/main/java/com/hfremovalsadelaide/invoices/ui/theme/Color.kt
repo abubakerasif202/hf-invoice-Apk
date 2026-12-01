@@ -2,34 +2,39 @@ package com.hfremovalsadelaide.invoices.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// HF Removals Adelaide brand tokens (Warm white + Forest Green #073D2F + Premium Gold #C69B49)
+// HF Removals Adelaide brand tokens (Warm Ivory + Forest Green #073D2F + Champagne Gold #C69B49)
 val ForestGreen = Color(0xFF073D2F)
-val ForestCanopy = Color(0xFF09372C)
-val ForestActive = Color(0xFF225447)
-val ForestSoftTint = Color(0xFFE7F1EB)
+val ForestCanopy = Color(0xFF052B21)
+val ForestActive = Color(0xFF145443)
+val ForestSoftTint = Color(0xFFE5F0EB)
 
 val GoldAccent = Color(0xFFC69B49)
-val GoldDeep = Color(0xFF8C6218)
-val GoldSoftTint = Color(0xFFFBF5E8)
+val GoldDeep = Color(0xFF8A631B)
+val GoldSoftTint = Color(0xFFF9F1DE)
+val GoldShimmer = Color(0xFFE3C47C)
 
 val PureWhite = Color(0xFFFFFFFF)
-val WarmWhite = Color(0xFFFCFBF7)
-val SageSurface = Color(0xFFF4F6F3)
-val SageOutline = Color(0xFFD9E2DC)
-val DeepInk = Color(0xFF1A2220) // Charcoal typography
-val MutedSage = Color(0xFF52635D)
+val WarmWhite = Color(0xFFFFFDF8)      // Warm ivory card surface
+val SageSurface = Color(0xFFF5F1E7)    // Warm ivory canvas background
+val IvoryContainer = Color(0xFFECE6D8) // Warm ivory subtle container
+val SageOutline = Color(0xFFDFD8C8)    // Warm stone hairline border
+val DeepInk = Color(0xFF171E1C)        // Rich charcoal typography
+val MutedSage = Color(0xFF56635E)      // Refined secondary ink
 
-val ErrorCrimson = Color(0xFF8B221B)
-val ErrorContainerTint = Color(0xFFFBE9E8)
+val EmeraldPositive = Color(0xFF1A7A58)
+val AmberWarm = Color(0xFFB87A14)
 
-// Dark mode palette
-val DarkCanvas = Color(0xFF0D1714)
-val DarkSurface = Color(0xFF14221E)
-val DarkSurfaceElevated = Color(0xFF1A2B26)
-val DarkOutline = Color(0xFF284038)
-val DarkInk = Color(0xFFF1F5F3)
-val DarkMutedInk = Color(0xFFA2B5AE)
-val DarkForestPrimary = Color(0xFF2E8B6E)
-val DarkGoldAccent = Color(0xFFD7AD5C)
+val ErrorCrimson = Color(0xFF9A2820)
+val ErrorContainerTint = Color(0xFFFCEAE8)
+
+// Deep charcoal dark mode palette
+val DarkCanvas = Color(0xFF101312)          // Deep charcoal background
+val DarkSurface = Color(0xFF181D1B)         // Charcoal elevated card surface
+val DarkSurfaceElevated = Color(0xFF212825) // Charcoal raised surface variant
+val DarkOutline = Color(0xFF2E3834)         // Subtle charcoal border
+val DarkInk = Color(0xFFF3F2EC)             // Warm off-white primary ink
+val DarkMutedInk = Color(0xFFA7B3AE)        // Soft silver-sage secondary ink
+val DarkForestPrimary = Color(0xFF349A7A)   // Luminous emerald-forest on dark
+val DarkGoldAccent = Color(0xFFD8B160)      // Champagne gold on dark
 val DarkError = Color(0xFFF29B95)
-val DarkErrorContainer = Color(0xFF4F1B17)
+val DarkErrorContainer = Color(0xFF4B1D19)

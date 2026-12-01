@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class NetworkMonitor(context: Context) {
 
     private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
     private val _isConnected = MutableStateFlow(checkCurrentConnectivity())
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
@@ -36,13 +36,13 @@ class NetworkMonitor(context: Context) {
     fun start() {
         _isConnected.value = checkCurrentConnectivity()
         runCatching {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback)
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
         }
     }
 
     fun stop() {
         runCatching {
-            connectivityManager.unregisterNetworkCallback(networkCallback)
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
         }
     }
 
@@ -52,11 +52,12 @@ class NetworkMonitor(context: Context) {
         return current
     }
 
-    private fun checkCurrentConnectivity(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasValidatedInternet()
-    }
+    private fun checkCurrentConnectivity(): Boolean = runCatching {
+        val cm = connectivityManager ?: return@runCatching false
+        val activeNetwork = cm.activeNetwork ?: return@runCatching false
+        val capabilities = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+        capabilities.hasValidatedInternet()
+    }.getOrDefault(false)
 
     private fun NetworkCapabilities.hasValidatedInternet(): Boolean =
         hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&

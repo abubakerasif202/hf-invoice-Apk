@@ -262,15 +262,19 @@ class OfflineSyncQueue(
         }
 
         fun cancelSync(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            runCatching {
+                WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            }
         }
 
         fun scheduleSync(context: Context) {
-            val req = OneTimeWorkRequestBuilder<OfflineSyncWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-                .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+            runCatching {
+                val req = OneTimeWorkRequestBuilder<OfflineSyncWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                    .build()
+                WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+            }
         }
     }
 }

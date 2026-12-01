@@ -49,8 +49,14 @@ android {
     // HF_RELEASE_* environment variables. Debug builds use the standard Android debug key
     // that the Android Gradle Plugin generates automatically (~/.android/debug.keystore).
     val releaseSigning = loadReleaseSigning()
-    if (releaseSigning != null) {
-        signingConfigs {
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        if (releaseSigning != null) {
             create("release") {
                 storeFile = file(releaseSigning.getValue("storeFile"))
                 storePassword = releaseSigning.getValue("storePassword")
@@ -61,6 +67,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         // QA copy of the debug app with its OWN package name (...invoices.qa). Instrumented tests target this copy,
         // so installing, running or uninstalling them can never touch the real app or its data.
         create("qa") {

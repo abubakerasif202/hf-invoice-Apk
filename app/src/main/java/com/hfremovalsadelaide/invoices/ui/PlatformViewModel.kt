@@ -92,6 +92,7 @@ enum class MoreSection {
 data class PlatformUiState(
     val checkingSession: Boolean = true,
     val authRequired: Boolean = false,
+    val demoMode: Boolean = false,
     val user: SessionUser? = null,
     val authBusy: Boolean = false,
     val authError: String? = null,
@@ -241,11 +242,12 @@ class PlatformViewModel(
     }
 
     fun refreshSession() {
-        if (_state.value.authBusy || sessionRefresh?.isActive == true) return
+        if (_state.value.demoMode || _state.value.authBusy || sessionRefresh?.isActive == true) return
         sessionRefresh = viewModelScope.launch {
             _state.update { it.copy(checkingSession = true) }
             when (val res = authRepository.fetchMe()) {
                 is ApiResult.Success -> {
+                    if (_state.value.demoMode) return@launch
                     _state.value =
                         stateForAccount(res.data).copy(
                             checkingSession = false,
@@ -257,6 +259,7 @@ class PlatformViewModel(
                     preloadRoleSafeModules(res.data)
                 }
                 ApiResult.AuthRequired -> {
+                    if (_state.value.demoMode) return@launch
                     _state.value =
                         stateForAccount(null).copy(
                             checkingSession = false,
@@ -265,6 +268,7 @@ class PlatformViewModel(
                         )
                 }
                 is ApiResult.NetworkError -> {
+                    if (_state.value.demoMode) return@launch
                     // Offline with cached encrypted session: remain usable for safe cached operations.
                     _state.update {
                         it.copy(
@@ -274,6 +278,7 @@ class PlatformViewModel(
                     }
                 }
                 is ApiResult.Forbidden -> {
+                    if (_state.value.demoMode) return@launch
                     _state.value =
                         stateForAccount(null).copy(
                             checkingSession = false,
@@ -283,6 +288,7 @@ class PlatformViewModel(
                         )
                 }
                 is ApiResult.ServerError -> {
+                    if (_state.value.demoMode) return@launch
                     _state.value = stateForAccount(null).copy(
                         checkingSession = false, authRequired = true, authError = res.message
                     )
@@ -394,7 +400,65 @@ class PlatformViewModel(
         }
     }
 
+    fun enterDemoMode(onEntered: () -> Unit = {}) {
+        if (!com.hfremovalsadelaide.invoices.data.PreviewDemoRepository.isAvailable) return
+        sessionRefresh?.cancel()
+        accountJob.cancelChildren()
+        val demo = com.hfremovalsadelaide.invoices.data.PreviewDemoRepository
+        val assistant = demo.buildAssistantBriefing()
+        _state.value = PlatformUiState(
+            checkingSession = false,
+            authRequired = false,
+            demoMode = true,
+            user = demo.demoUser,
+            isOffline = false,
+            queuedOps = emptyList(),
+            staff = demo.demoStaff,
+            subcontractors = demo.demoSubcontractors,
+            staffLoaded = true,
+            fleet = demo.buildFleetSnapshot(),
+            rateCards = demo.demoRateCards,
+            pricingPolicies = demo.demoPricingPolicies,
+            serviceCatalogue = demo.demoServiceCatalogue,
+            termsVersions = demo.demoTermsVersions,
+            pricingLoaded = true,
+            crm = demo.buildCrmSnapshot(),
+            timesheets = demo.buildTimesheetsSnapshot(),
+            analytics = demo.buildAnalyticsSnapshot(),
+            notifications = demo.buildNotifications(),
+            pushStatus = assistant.pushStatus,
+            enquiries = demo.buildEnquiriesSnapshot(),
+            assistant = assistant,
+            reconciliation = demo.buildReconciliationOverview(),
+            documents = demo.buildDocumentsList(),
+            dispatchBoard = demo.buildDispatchBoardSnapshot(),
+            calendarRecon = demo.buildCalendarReconSnapshot(),
+            complianceRecords = demo.buildComplianceRecords(),
+            feedbackMessage = "Interactive Preview active — synthetic Adelaide demo data"
+        )
+        onEntered()
+    }
+
+    fun exitDemoMode(onComplete: () -> Unit = {}) {
+        sessionRefresh?.cancel()
+        accountJob.cancelChildren()
+        _state.value = PlatformUiState(
+            checkingSession = false,
+            authRequired = true,
+            demoMode = false,
+            user = null,
+            isOffline = _state.value.isOffline,
+            queuedOps = syncQueue.operations.value,
+            feedbackMessage = "Exited interactive preview"
+        )
+        onComplete()
+    }
+
     fun logout(onComplete: () -> Unit = {}) {
+        if (_state.value.demoMode) {
+            exitDemoMode(onComplete)
+            return
+        }
         if (_state.value.authBusy) return
         sessionRefresh?.cancel()
         viewModelScope.launch {
@@ -411,6 +475,7 @@ class PlatformViewModel(
     }
 
     fun preloadRoleSafeModules(user: SessionUser? = _state.value.user) {
+        if (_state.value.demoMode) return
         user ?: return
         loadNotifications()
         if (user.can("fleet.read")) loadFleet()
@@ -441,6 +506,7 @@ class PlatformViewModel(
     }
 
     fun loadStaff() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchStaff()
         val subRes = if (_state.value.user?.can("staff.manage") == true) PlatformRepository.fetchSubcontractors() else null
         if (res is ApiResult.Success) {
@@ -519,6 +585,7 @@ class PlatformViewModel(
     }
 
     fun loadFleet() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchFleet()
         if (res is ApiResult.Success) _state.update { it.copy(fleet = res.data) }
     }
@@ -575,11 +642,13 @@ class PlatformViewModel(
         }
 
     fun loadRateCards() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchRateCards()
         if (res is ApiResult.Success) _state.update { it.copy(rateCards = res.data) }
     }
 
     fun loadPricingAdmin() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val pRes = PricingRepository.fetchPolicies()
         val sRes = PricingRepository.fetchServices()
         val rRes = PlatformRepository.fetchRateCards()
@@ -696,12 +765,25 @@ class PlatformViewModel(
     }
 
     fun loadCrm() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchCrm()
         if (res is ApiResult.Success) _state.update { it.copy(crm = res.data) }
     }
 
     fun saveCustomer(id: String?, name: String, kind: String, email: String, phone: String, address: String, notes: String) =
         accountScope.launch {
+            if (_state.value.demoMode) {
+                val cur = _state.value.crm ?: return@launch
+                val savedId = id ?: "demo-cust-${java.util.UUID.randomUUID().toString().take(6)}"
+                val rec = CustomerSummary(savedId, name.trim(), address.trim(), email.trim(), phone.trim(), kind, notes.trim())
+                val next = if (cur.customers.any { it.id == savedId }) {
+                    cur.customers.map { if (it.id == savedId) rec else it }
+                } else {
+                    listOf(rec) + cur.customers
+                }
+                _state.update { it.copy(crm = cur.copy(customers = next), feedbackMessage = "Customer saved in preview") }
+                return@launch
+            }
             _state.update { it.copy(loadingModule = true) }
             when (val res = PlatformRepository.saveCustomer(id, name, kind, email, phone, address, notes)) {
                 is ApiResult.Success -> {
@@ -996,12 +1078,17 @@ class PlatformViewModel(
     }
 
     fun loadTimesheets() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchTimesheets()
         if (res is ApiResult.Success) _state.update { it.copy(timesheets = res.data) }
     }
 
     fun submitOwnTimesheet(workDate: String, regularMinutes: Int, overtimeMinutes: Int, breakMinutes: Int, reimbursements: String, notes: String) =
         accountScope.launch {
+            if (_state.value.demoMode) {
+                _state.update { it.copy(feedbackMessage = "Preview mode — timesheet draft recorded locally") }
+                return@launch
+            }
             _state.update { it.copy(loadingModule = true) }
             when (val res = PlatformRepository.submitOwnTimesheet(workDate, regularMinutes, overtimeMinutes, breakMinutes, reimbursements, notes)) {
                 is ApiResult.Success -> {
@@ -1013,6 +1100,16 @@ class PlatformViewModel(
         }
 
     fun approveTimesheet(timesheetId: String) = accountScope.launch {
+        if (_state.value.demoMode) {
+            val ts = _state.value.timesheets ?: return@launch
+            _state.update {
+                it.copy(
+                    timesheets = ts.copy(timesheets = ts.timesheets.map { row -> if (row.id == timesheetId) row.copy(status = "approved") else row }),
+                    feedbackMessage = "Timesheet approved in preview"
+                )
+            }
+            return@launch
+        }
         when (val res = PlatformRepository.approveTimesheet(timesheetId)) {
             is ApiResult.Success -> {
                 _state.update { it.copy(feedbackMessage = "Timesheet approved") }
@@ -1023,6 +1120,10 @@ class PlatformViewModel(
     }
 
     fun generatePaymentStatement(staffId: String, periodStart: String, periodEnd: String) = accountScope.launch {
+        if (_state.value.demoMode) {
+            _state.update { it.copy(feedbackMessage = "Preview mode — real pay statements disabled") }
+            return@launch
+        }
         when (val res = PlatformRepository.generatePaymentStatement(staffId, periodStart, periodEnd)) {
             is ApiResult.Success -> {
                 _state.update { it.copy(feedbackMessage = "Statement ${res.data} created") }
@@ -1033,11 +1134,13 @@ class PlatformViewModel(
     }
 
     fun loadAnalytics(from: String? = null, to: String? = null) = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchAnalytics(from, to)
         if (res is ApiResult.Success) _state.update { it.copy(analytics = res.data) }
     }
 
     fun loadNotifications() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = PlatformRepository.fetchNotifications()
         val pushRes = OperationsRepository.fetchNotificationsPushStatus()
         if (res is ApiResult.Success) {
@@ -1051,17 +1154,37 @@ class PlatformViewModel(
     }
 
     fun refreshNotificationsOnServer() = accountScope.launch {
+        if (_state.value.demoMode) {
+            _state.update { it.copy(feedbackMessage = "Preview notifications up to date") }
+            return@launch
+        }
         PlatformRepository.generateNotifications()
         loadNotifications()
     }
 
     fun markNotificationRead(eventId: String) = accountScope.launch {
+        if (_state.value.demoMode) {
+            _state.update { st ->
+                st.copy(notifications = st.notifications.map { if (it.id == eventId) it.copy(readAt = java.time.Instant.now().toString()) else it })
+            }
+            return@launch
+        }
         if (PlatformRepository.markNotificationRead(eventId) is ApiResult.Success) {
             loadNotifications()
         }
     }
 
     fun markAllNotificationsRead() = accountScope.launch {
+        if (_state.value.demoMode) {
+            val now = java.time.Instant.now().toString()
+            _state.update { st ->
+                st.copy(
+                    notifications = st.notifications.map { it.copy(readAt = it.readAt ?: now) },
+                    feedbackMessage = "All notifications marked read"
+                )
+            }
+            return@launch
+        }
         if (OperationsRepository.markAllNotificationsRead() is ApiResult.Success) {
             _state.update { it.copy(feedbackMessage = "All notifications marked read") }
             loadNotifications()
@@ -1102,6 +1225,7 @@ class PlatformViewModel(
     }
 
     fun loadEnquiries() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val filter = _state.value.enquiryFilter
         val res = OperationsRepository.fetchEnquiries(filter)
         // Drop a response for a filter the user has already changed.
@@ -1115,6 +1239,20 @@ class PlatformViewModel(
     }
 
     fun openEnquiry(enquiryId: String) = accountScope.launch {
+        if (_state.value.demoMode) {
+            val found = _state.value.enquiries?.enquiries?.firstOrNull { it.id == enquiryId } ?: return@launch
+            _state.update {
+                it.copy(
+                    enquiryConversation = EnquiryConversationRecord(
+                        enquiry = found,
+                        thread = listOf(found),
+                        related = emptyList(),
+                        suggestedReply = null
+                    )
+                )
+            }
+            return@launch
+        }
         when (val res = OperationsRepository.fetchEnquiryConversation(enquiryId)) {
             is ApiResult.Success -> _state.update { it.copy(enquiryConversation = res.data) }
             else -> handleMutationFailure(res)
@@ -1224,6 +1362,7 @@ class PlatformViewModel(
     }
 
     fun loadAssistant() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = OperationsRepository.fetchAssistantBriefing()
         if (res is ApiResult.Success) {
             _state.update { it.copy(assistant = res.data, pushStatus = res.data.pushStatus) }
@@ -1231,6 +1370,10 @@ class PlatformViewModel(
     }
 
     fun verifyPushDelivery() = accountScope.launch {
+        if (_state.value.demoMode) {
+            _state.update { it.copy(feedbackMessage = "Preview mode — simulated push channel verified") }
+            return@launch
+        }
         when (val res = OperationsRepository.verifyPushDelivery()) {
             is ApiResult.Success -> _state.update {
                 it.copy(
@@ -1243,6 +1386,7 @@ class PlatformViewModel(
     }
 
     fun loadReconciliation() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = OperationsRepository.fetchReconciliation()
         if (res is ApiResult.Success) _state.update { it.copy(reconciliation = res.data) }
     }
@@ -1251,6 +1395,10 @@ class PlatformViewModel(
 
     fun recordBankEntry(direction: String, occurredOn: String, amount: String, reference: String, counterparty: String, notes: String) =
         accountScope.launch {
+            if (_state.value.demoMode) {
+                _state.update { it.copy(feedbackMessage = "Preview mode — real financial ledger writes are disabled") }
+                return@launch
+            }
             val key = listOf(direction, occurredOn, amount, reference, counterparty, notes).joinToString("|")
             val requestId = pendingBankEntryIds.getOrPut(key) { java.util.UUID.randomUUID().toString() }
             _state.update { it.copy(loadingModule = true) }
@@ -1265,11 +1413,13 @@ class PlatformViewModel(
         }
 
     fun loadDispatchBoard(range: String = "week", suburb: String = "", subcontractorId: String = "") = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = OperationsRepository.fetchDispatchBoard(range, suburb, subcontractorId)
         if (res is ApiResult.Success) _state.update { it.copy(dispatchBoard = res.data) }
     }
 
     fun loadAllocationRecommendations(jobId: String) = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         _state.update { it.copy(loadingModule = true, allocationRecs = null) }
         when (val res = OperationsRepository.fetchAllocationRecommendations(jobId)) {
             is ApiResult.Success -> _state.update { it.copy(loadingModule = false, allocationRecs = res.data) }
@@ -1282,6 +1432,7 @@ class PlatformViewModel(
     }
 
     fun loadCalendarReconciliation(live: Boolean = true) = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         if (_state.value.calendarReviewBusy) return@launch
         _state.update { it.copy(calendarReviewBusy = true) }
         refreshCalendarReconciliation(live)
@@ -1314,6 +1465,17 @@ class PlatformViewModel(
     ) = accountScope.launch {
         val current = _state.value
         val snapshot = current.calendarRecon ?: return@launch
+        if (current.demoMode) {
+            _state.update { state ->
+                state.copy(
+                    calendarRecon = snapshot.copy(discrepancies = snapshot.discrepancies.map {
+                        if (it == item) it.copy(reviewStatus = decision, resolutionNote = note) else it
+                    }),
+                    feedbackMessage = "Calendar review marked $decision (preview only)"
+                )
+            }
+            return@launch
+        }
         if (current.calendarReviewBusy || item.reviewVersion == null || item !in snapshot.discrepancies) return@launch
         _state.update { it.copy(calendarReviewBusy = true) }
         when (val res = OperationsRepository.resolveCalendarDiscrepancy(item, decision, note, snapshot.liveChecked, applyAction)) {
@@ -1330,6 +1492,7 @@ class PlatformViewModel(
     }
 
     fun loadCompliance(staffId: String? = null) = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = OperationsRepository.fetchComplianceRecords(staffId)
         if (res is ApiResult.Success) _state.update { it.copy(complianceRecords = res.data) }
     }
@@ -1440,6 +1603,7 @@ class PlatformViewModel(
     }
 
     fun loadDocuments() = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         val res = OperationsRepository.fetchDocuments()
         if (res is ApiResult.Success) _state.update { it.copy(documents = res.data) }
     }

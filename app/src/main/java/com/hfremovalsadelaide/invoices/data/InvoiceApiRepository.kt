@@ -296,7 +296,7 @@ open class InvoiceApiRepository {
 
             var connection: HttpsURLConnection? = null
             try {
-                val cookie = CookieManager.getInstance().getCookie(MANAGE_ENDPOINT)
+                val cookie = runCatching { CookieManager.getInstance().getCookie(MANAGE_ENDPOINT) }.getOrNull()
                 if (cookie.isNullOrBlank()) {
                     return@withContext InvoiceRepositoryResult.AuthRequired
                 }
@@ -342,7 +342,7 @@ open class InvoiceApiRepository {
             }
         }
 
-    suspend fun createInvoice(
+    open suspend fun createInvoice(
         request: CreateInvoiceRequest,
         config: WorkspaceCompanyConfig
     ): InvoiceRepositoryResult<String> = postManagePayload(buildCreateInvoicePayload(request, config))
@@ -368,10 +368,10 @@ open class InvoiceApiRepository {
     ): InvoiceRepositoryResult<String> =
         postManagePayload(buildMarkPaidPayload(invoiceId, date, reference, identicalPaymentReason, requestId))
 
-    suspend fun voidInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
+    open suspend fun voidInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
         postManagePayload(JSONObject().put("action", "void").put("id", invoiceId))
 
-    suspend fun duplicateInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
+    open suspend fun duplicateInvoice(invoiceId: String): InvoiceRepositoryResult<String> =
         postManagePayload(JSONObject().put("action", "duplicate").put("id", invoiceId))
 
     private suspend fun postManagePayload(payload: JSONObject): InvoiceRepositoryResult<String> =
@@ -382,7 +382,7 @@ open class InvoiceApiRepository {
 
             var connection: HttpsURLConnection? = null
             try {
-                val cookie = CookieManager.getInstance().getCookie(MANAGE_ENDPOINT)
+                val cookie = runCatching { CookieManager.getInstance().getCookie(MANAGE_ENDPOINT) }.getOrNull()
                 if (cookie.isNullOrBlank()) {
                     return@withContext InvoiceRepositoryResult.AuthRequired
                 }

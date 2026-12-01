@@ -38,10 +38,13 @@ object JobsBackground {
     @Synchronized
     fun clearAccountState(c: Context) {
         val p = prefs(c)
-        val wm = WorkManager.getInstance(c)
-        p.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty().forEach { wm.cancelUniqueWork(it) }
+        val scheduled = p.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty()
+        runCatching {
+            val wm = WorkManager.getInstance(c)
+            scheduled.forEach { wm.cancelUniqueWork(it) }
+        }
         p.edit().clear().apply()
-        NotificationManagerCompat.from(c).cancelAll()
+        runCatching { NotificationManagerCompat.from(c).cancelAll() }
     }
 
     fun enabled(c: Context): Map<NotificationCategory, Boolean> {
@@ -57,11 +60,13 @@ object JobsBackground {
     /** Call once at app start: refreshes jobs about every 30 minutes while there is a network connection. */
     fun start(c: Context) {
         JobNotifier.ensureChannel(c)
-        val request = PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
-            .build()
-        WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+        runCatching {
+            val request = PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(c).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
     }
 
     /** Detects calendar/assignment/completion changes, then (re)plans the future reminders. */
@@ -80,18 +85,20 @@ object JobsBackground {
         p.edit().putString(KEY_FINGERPRINTS, writeFingerprints(snapshot.jobs)).apply()
 
         val plan = ReminderPlanner.plan(snapshot.jobs, enabled, now)
-        val wm = WorkManager.getInstance(c)
+        val wm = runCatching { WorkManager.getInstance(c) }.getOrNull()
         val previous = p.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty()
-        (previous - plan.map { it.key }.toSet()).forEach { wm.cancelUniqueWork(it) }
-        plan.forEach { r ->
-            val request = OneTimeWorkRequestBuilder<ReminderWorker>()
-                .setInitialDelay(Duration.between(now, r.at).toMillis().coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-                .setInputData(workDataOf("key" to r.key, "jobId" to r.jobId, "category" to r.category.serverKey))
-                .build()
-            // KEEP: an already-queued identical reminder is left alone, so syncs never duplicate or reset it.
-            wm.enqueueUniqueWork(r.key, ExistingWorkPolicy.KEEP, request)
+        if (wm != null) {
+            (previous - plan.map { it.key }.toSet()).forEach { wm.cancelUniqueWork(it) }
+            plan.forEach { r ->
+                val request = OneTimeWorkRequestBuilder<ReminderWorker>()
+                    .setInitialDelay(Duration.between(now, r.at).toMillis().coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                    .setInputData(workDataOf("key" to r.key, "jobId" to r.jobId, "category" to r.category.serverKey))
+                    .build()
+                // KEEP: an already-queued identical reminder is left alone, so syncs never duplicate or reset it.
+                wm.enqueueUniqueWork(r.key, ExistingWorkPolicy.KEEP, request)
+            }
+            p.edit().putStringSet(KEY_SCHEDULED, plan.map { it.key }.toSet()).apply()
         }
-        p.edit().putStringSet(KEY_SCHEDULED, plan.map { it.key }.toSet()).apply()
     }
 
     internal fun markFired(p: android.content.SharedPreferences, key: String): Boolean {

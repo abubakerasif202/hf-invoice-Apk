@@ -37,8 +37,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
 
-        removeLegacyDocumentNotifications(this)
-        JobsBackground.start(this)
+        runCatching { removeLegacyDocumentNotifications(this) }
+        runCatching { JobsBackground.start(this) }
         pendingJobId.value = intent?.getStringExtra(JobNotifier.EXTRA_JOB_ID)
 
         val settings = AppSettings.get(this)
@@ -79,12 +79,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        CookieManager.getInstance().flush()
+        runCatching { CookieManager.getInstance().flush() }
         super.onPause()
     }
 
     override fun onStop() {
-        CookieManager.getInstance().flush()
+        runCatching { CookieManager.getInstance().flush() }
         super.onStop()
     }
 }

@@ -81,13 +81,16 @@ import com.hfremovalsadelaide.invoices.data.CreateInvoiceLineItem
 import com.hfremovalsadelaide.invoices.data.CustomerSummary
 import com.hfremovalsadelaide.invoices.data.InvoiceSummary
 import com.hfremovalsadelaide.invoices.data.RateCard
+import androidx.compose.ui.graphics.Brush
 import com.hfremovalsadelaide.invoices.ui.theme.ErrorContainerTint
 import com.hfremovalsadelaide.invoices.ui.theme.ErrorCrimson
+import com.hfremovalsadelaide.invoices.ui.theme.ForestActive
 import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.ForestSoftTint
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.GoldDeep
+import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.GoldSoftTint
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import java.math.BigDecimal
@@ -466,19 +469,27 @@ fun CreateInvoiceScreen(
 private fun CreateInvoiceTopBar(onBackClick: () -> Unit, onResetClick: () -> Unit) {
     Surface(color = ForestCanopy, contentColor = PureWhite, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(ForestCanopy, ForestGreen, ForestActive)))
+                    .statusBarsPadding()
+                    .height(60.dp)
+                    .padding(horizontal = 8.dp)
+            ) {
                 IconButton(onClick = onBackClick, modifier = Modifier.minimumInteractiveComponentSize().testTag("create_invoice_back_button")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(id = R.string.nav_back_description), tint = PureWhite)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(id = R.string.create_invoice_title), style = MaterialTheme.typography.titleMedium, color = PureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(stringResource(id = R.string.create_invoice_subtitle), style = MaterialTheme.typography.labelSmall, color = GoldAccent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(id = R.string.create_invoice_title), style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(id = R.string.create_invoice_subtitle), style = MaterialTheme.typography.labelSmall, color = GoldShimmer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = onResetClick, modifier = Modifier.minimumInteractiveComponentSize().testTag("create_invoice_reset_button")) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(id = R.string.create_invoice_reset), tint = PureWhite.copy(alpha = 0.9f))
                 }
             }
-            Box(Modifier.fillMaxWidth().height(2.5.dp).background(GoldAccent.copy(alpha = 0.65f)))
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(listOf(GoldAccent.copy(alpha = 0.35f), GoldAccent, GoldAccent.copy(alpha = 0.35f)))))
         }
     }
 }
@@ -494,7 +505,15 @@ private fun FormSectionCard(title: String, content: @Composable () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-            Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = GoldDeep)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .background(GoldAccent, shape = RoundedCornerShape(2.dp))
+                )
+                Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+            }
             Spacer(modifier = Modifier.height(12.dp))
             content()
         }

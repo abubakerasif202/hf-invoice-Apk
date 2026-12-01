@@ -1,6 +1,7 @@
 package com.hfremovalsadelaide.invoices.ui.more
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,19 +21,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocalShipping
@@ -65,8 +71,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -85,8 +94,11 @@ import com.hfremovalsadelaide.invoices.ui.components.EmptyStateCard
 import com.hfremovalsadelaide.invoices.ui.components.HfSectionCard
 import com.hfremovalsadelaide.invoices.ui.components.StatusBadge
 import com.hfremovalsadelaide.invoices.ui.pricing.PricingAdminScreen
+import com.hfremovalsadelaide.invoices.ui.theme.ForestActive
+import com.hfremovalsadelaide.invoices.ui.theme.ForestCanopy
 import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
+import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import java.time.LocalDate
 
@@ -140,33 +152,41 @@ fun MoreRouterScreen(
             MoreSection.WORKSPACE -> "Workspace"
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(ForestGreen)
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (section != MoreSection.HUB) {
-                    IconButton(onClick = { onSelectSection(MoreSection.HUB) }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(ForestCanopy, ForestGreen, ForestActive)))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    if (section != MoreSection.HUB) {
+                        IconButton(onClick = { onSelectSection(MoreSection.HUB) }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
+                        }
+                    } else {
+                        Spacer(Modifier.size(8.dp))
                     }
-                } else {
-                    Spacer(Modifier.size(8.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = PureWhite, fontWeight = FontWeight.Bold)
-                    Text(
-                        platformState.user?.let { "${it.name} · ${it.role.displayLabel}" } ?: "HF Removals Adelaide",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GoldAccent
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = PureWhite)
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge, color = PureWhite, fontWeight = FontWeight.Bold)
+                        Text(
+                            platformState.user?.let { "${it.name} · ${it.role.displayLabel}" } ?: "HF Removals Adelaide",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldShimmer
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = PureWhite)
+                    }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Brush.horizontalGradient(listOf(GoldAccent.copy(alpha = 0.35f), GoldAccent, GoldAccent.copy(alpha = 0.35f))))
+            )
         }
 
         when (section) {
@@ -204,6 +224,14 @@ internal fun moduleCountSubtitle(count: Int?, noun: String, detail: String, load
     else -> detail
 }
 
+private data class HubModuleItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
 @Composable
 private fun MoreHubGrid(
     state: PlatformUiState,
@@ -211,25 +239,22 @@ private fun MoreHubGrid(
     onOpenSettings: () -> Unit
 ) {
     val user = state.user
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
+
+    val operationsModules = buildList {
         if (user?.role == UserRole.SUBCONTRACTOR) {
-            item {
-                MoreRowItem(
+            add(
+                HubModuleItem(
                     icon = Icons.Rounded.VerifiedUser,
                     title = "Subcontractor Portal",
                     subtitle = "Compliance, availability, assigned jobs & pay statements",
-                    onClick = { onSelectSection(MoreSection.SUBCONTRACTOR_PORTAL) },
-                    testTag = "more_subcontractor_portal"
+                    testTag = "more_subcontractor_portal",
+                    onClick = { onSelectSection(MoreSection.SUBCONTRACTOR_PORTAL) }
                 )
-            }
+            )
         }
         if (user?.can("crm.read") == true) {
-            item {
-                MoreRowItem(
+            add(
+                HubModuleItem(
                     icon = Icons.Rounded.MailOutline,
                     title = "Email Enquiry Inbox",
                     subtitle = moduleCountSubtitle(
@@ -238,13 +263,13 @@ private fun MoreHubGrid(
                         detail = "Review untrusted Gmail/email enquiries",
                         loading = state.loadingModule
                     ),
-                    onClick = { onSelectSection(MoreSection.ENQUIRIES) },
-                    testTag = "more_enquiries"
+                    testTag = "more_enquiries",
+                    onClick = { onSelectSection(MoreSection.ENQUIRIES) }
                 )
-            }
+            )
         }
-        item {
-            MoreRowItem(
+        add(
+            HubModuleItem(
                 icon = Icons.Rounded.Assistant,
                 title = "Operations Assistant & Digest",
                 subtitle = moduleCountSubtitle(
@@ -253,13 +278,32 @@ private fun MoreHubGrid(
                     detail = state.pushStatus?.let { if (it.operational) "Push verified" else "In-app & local reminders" } ?: "Daily operational briefing",
                     loading = state.loadingModule
                 ),
-                onClick = { onSelectSection(MoreSection.ASSISTANT) },
-                testTag = "more_assistant"
+                testTag = "more_assistant",
+                onClick = { onSelectSection(MoreSection.ASSISTANT) }
+            )
+        )
+        if (user?.can("calendar.sync") == true) {
+            add(
+                HubModuleItem(
+                    icon = Icons.AutoMirrored.Rounded.EventNote,
+                    title = "Calendar Reconciliation",
+                    subtitle = moduleCountSubtitle(
+                        count = state.calendarRecon?.discrepancies?.count { it.reviewStatus == "pending" },
+                        noun = "pending",
+                        detail = "Read-only Google Calendar audit",
+                        loading = state.loadingModule
+                    ),
+                    testTag = "more_calendar_recon",
+                    onClick = { onSelectSection(MoreSection.CALENDAR_RECON) }
+                )
             )
         }
+    }
+
+    val financeModules = buildList {
         if (user?.can("invoices.read") == true) {
-            item {
-                MoreRowItem(
+            add(
+                HubModuleItem(
                     icon = Icons.Rounded.AccountBalance,
                     title = "Payment Reconciliation",
                     subtitle = moduleCountSubtitle(
@@ -268,91 +312,13 @@ private fun MoreHubGrid(
                         detail = "Cash vs invoiced & subcontractor payouts",
                         loading = state.loadingModule
                     ),
-                    onClick = { onSelectSection(MoreSection.RECONCILIATION) },
-                    testTag = "more_reconciliation"
+                    testTag = "more_reconciliation",
+                    onClick = { onSelectSection(MoreSection.RECONCILIATION) }
                 )
-            }
-        }
-        item {
-            MoreRowItem(
-                icon = Icons.Rounded.FolderOpen,
-                title = "Document Centre",
-                subtitle = moduleCountSubtitle(
-                    count = state.documents.size.takeIf { state.documents.isNotEmpty() },
-                    noun = "documents",
-                    detail = "Job sheets, quotes, invoices, statements & CSV",
-                    loading = state.loadingModule
-                ),
-                onClick = { onSelectSection(MoreSection.DOCUMENTS) },
-                testTag = "more_documents"
             )
         }
-        if (user?.can("staff.manage") == true) {
-            item {
-                MoreRowItem(
-                    icon = Icons.Rounded.People,
-                    title = "Staff & Accounts",
-                    subtitle = moduleCountSubtitle(
-                        count = state.staff.size.takeIf { state.staffLoaded },
-                        noun = "team members",
-                        detail = "Invite, roles & revocation",
-                        loading = state.loadingModule
-                    ),
-                    onClick = { onSelectSection(MoreSection.STAFF) },
-                    testTag = "more_staff"
-                )
-            }
-        }
-        if (user?.can("fleet.read") == true) {
-            item {
-                MoreRowItem(
-                    icon = Icons.Rounded.LocalShipping,
-                    title = "Vehicles & Fleet",
-                    subtitle = moduleCountSubtitle(
-                        count = state.fleet?.vehicles?.size,
-                        noun = "trucks",
-                        detail = "Utilisation, maintenance, rego & docs",
-                        loading = state.loadingModule
-                    ),
-                    onClick = { onSelectSection(MoreSection.FLEET) },
-                    testTag = "more_fleet"
-                )
-            }
-        }
-        if (user?.can("calendar.sync") == true) {
-            item {
-                MoreRowItem(
-                    icon = Icons.Rounded.EventNote,
-                    title = "Calendar Reconciliation",
-                    subtitle = moduleCountSubtitle(
-                        count = state.calendarRecon?.discrepancies?.count { it.reviewStatus == "pending" },
-                        noun = "pending",
-                        detail = "Read-only Google Calendar audit",
-                        loading = state.loadingModule
-                    ),
-                    onClick = { onSelectSection(MoreSection.CALENDAR_RECON) },
-                    testTag = "more_calendar_recon"
-                )
-            }
-        }
-        if (RoleUiPolicy.canViewPricingAdmin(user)) {
-            item {
-                MoreRowItem(
-                    icon = Icons.Rounded.Tune,
-                    title = "Pricing & Service Catalogue",
-                    subtitle = moduleCountSubtitle(
-                        count = state.serviceCatalogue.count { it.effectiveTo == null }.takeIf { state.pricingLoaded },
-                        noun = "services",
-                        detail = "Policies, truck rates & owner approvals",
-                        loading = state.loadingModule
-                    ),
-                    onClick = { onSelectSection(MoreSection.PRICING) },
-                    testTag = "more_pricing"
-                )
-            }
-        }
-        item {
-            MoreRowItem(
+        add(
+            HubModuleItem(
                 icon = Icons.Rounded.Schedule,
                 title = "Timesheets & Pay Statements",
                 subtitle = moduleCountSubtitle(
@@ -361,56 +327,211 @@ private fun MoreHubGrid(
                     detail = "Employee & subcontractor pay",
                     loading = state.loadingModule
                 ),
-                onClick = { onSelectSection(MoreSection.TIMESHEETS) },
-                testTag = "more_timesheets"
+                testTag = "more_timesheets",
+                onClick = { onSelectSection(MoreSection.TIMESHEETS) }
             )
-        }
+        )
         if (user?.can("reports.read") == true) {
-            item {
-                MoreRowItem(
+            add(
+                HubModuleItem(
                     icon = Icons.Rounded.Analytics,
                     title = "Reports, GST & CSV Export",
                     subtitle = "Revenue, collections, utilisation & repeat rate",
-                    onClick = { onSelectSection(MoreSection.ANALYTICS) },
-                    testTag = "more_analytics"
+                    testTag = "more_analytics",
+                    onClick = { onSelectSection(MoreSection.ANALYTICS) }
+                )
+            )
+        }
+        add(
+            HubModuleItem(
+                icon = Icons.Rounded.FolderOpen,
+                title = "Document Centre",
+                subtitle = moduleCountSubtitle(
+                    count = state.documents.size.takeIf { state.documents.isNotEmpty() },
+                    noun = "documents",
+                    detail = "Job sheets, quotes, invoices, statements & CSV",
+                    loading = state.loadingModule
+                ),
+                testTag = "more_documents",
+                onClick = { onSelectSection(MoreSection.DOCUMENTS) }
+            )
+        )
+    }
+
+    val resourcesModules = buildList {
+        if (user?.can("staff.manage") == true) {
+            add(
+                HubModuleItem(
+                    icon = Icons.Rounded.People,
+                    title = "Staff & Accounts",
+                    subtitle = moduleCountSubtitle(
+                        count = state.staff.size.takeIf { state.staffLoaded },
+                        noun = "team members",
+                        detail = "Invite, roles & revocation",
+                        loading = state.loadingModule
+                    ),
+                    testTag = "more_staff",
+                    onClick = { onSelectSection(MoreSection.STAFF) }
+                )
+            )
+        }
+        if (user?.can("fleet.read") == true) {
+            add(
+                HubModuleItem(
+                    icon = Icons.Rounded.LocalShipping,
+                    title = "Vehicles & Fleet",
+                    subtitle = moduleCountSubtitle(
+                        count = state.fleet?.vehicles?.size,
+                        noun = "trucks",
+                        detail = "Utilisation, maintenance, rego & docs",
+                        loading = state.loadingModule
+                    ),
+                    testTag = "more_fleet",
+                    onClick = { onSelectSection(MoreSection.FLEET) }
+                )
+            )
+        }
+        if (RoleUiPolicy.canViewPricingAdmin(user)) {
+            add(
+                HubModuleItem(
+                    icon = Icons.Rounded.Tune,
+                    title = "Pricing & Service Catalogue",
+                    subtitle = moduleCountSubtitle(
+                        count = state.serviceCatalogue.count { it.effectiveTo == null }.takeIf { state.pricingLoaded },
+                        noun = "services",
+                        detail = "Policies, truck rates & owner approvals",
+                        loading = state.loadingModule
+                    ),
+                    testTag = "more_pricing",
+                    onClick = { onSelectSection(MoreSection.PRICING) }
+                )
+            )
+        }
+    }
+
+    val systemModules = listOf(
+        HubModuleItem(
+            icon = Icons.Rounded.Notifications,
+            title = "Notifications Center",
+            subtitle = "${state.unreadNotificationsCount} unread alerts",
+            testTag = "more_notifications",
+            onClick = { onSelectSection(MoreSection.NOTIFICATIONS) }
+        ),
+        HubModuleItem(
+            icon = Icons.Rounded.Sync,
+            title = "Offline Sync Queue",
+            subtitle = "${state.pendingOfflineCount} pending · ${state.conflictOfflineCount} conflict(s)",
+            testTag = "more_offline_queue",
+            onClick = { onSelectSection(MoreSection.OFFLINE_QUEUE) }
+        ),
+        HubModuleItem(
+            icon = Icons.Rounded.Language,
+            title = "Classic Web Workspace",
+            subtitle = "Full web console & Google Calendar connect",
+            testTag = "more_workspace",
+            onClick = { onSelectSection(MoreSection.WORKSPACE) }
+        ),
+        HubModuleItem(
+            icon = Icons.Rounded.Settings,
+            title = "Theme, Privacy & Account",
+            subtitle = "Light / Dark theme, FLAG_SECURE privacy mode & sign-out",
+            testTag = "more_settings",
+            onClick = onOpenSettings
+        )
+    )
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (operationsModules.isNotEmpty()) {
+            item(key = "group_operations") {
+                ExpandableModuleGroup(
+                    title = "Operations & Dispatch",
+                    modules = operationsModules
                 )
             }
         }
-        item {
-            MoreRowItem(
-                icon = Icons.Rounded.Notifications,
-                title = "Notifications Center",
-                subtitle = "${state.unreadNotificationsCount} unread alerts",
-                onClick = { onSelectSection(MoreSection.NOTIFICATIONS) },
-                testTag = "more_notifications"
+        if (financeModules.isNotEmpty()) {
+            item(key = "group_finance") {
+                ExpandableModuleGroup(
+                    title = "Finance, Payroll & Documents",
+                    modules = financeModules
+                )
+            }
+        }
+        if (resourcesModules.isNotEmpty()) {
+            item(key = "group_resources") {
+                ExpandableModuleGroup(
+                    title = "Team, Fleet & Pricing",
+                    modules = resourcesModules
+                )
+            }
+        }
+        item(key = "group_system") {
+            ExpandableModuleGroup(
+                title = "Workspace & System",
+                modules = systemModules
             )
         }
-        item {
-            MoreRowItem(
-                icon = Icons.Rounded.Sync,
-                title = "Offline Sync Queue",
-                subtitle = "${state.pendingOfflineCount} pending · ${state.conflictOfflineCount} conflict(s)",
-                onClick = { onSelectSection(MoreSection.OFFLINE_QUEUE) },
-                testTag = "more_offline_queue"
+    }
+}
+
+@Composable
+private fun ExpandableModuleGroup(
+    title: String,
+    modules: List<HubModuleItem>
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(true) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp, horizontal = 2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(GoldAccent)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${modules.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
-        item {
-            MoreRowItem(
-                icon = Icons.Rounded.Language,
-                title = "Classic Web Workspace",
-                subtitle = "Full web console & Google Calendar connect",
-                onClick = { onSelectSection(MoreSection.WORKSPACE) },
-                testTag = "more_workspace"
-            )
-        }
-        item {
-            MoreRowItem(
-                icon = Icons.Rounded.Settings,
-                title = "Theme, Privacy & Account",
-                subtitle = "Light / Dark theme, FLAG_SECURE privacy mode & sign-out",
-                onClick = onOpenSettings,
-                testTag = "more_settings"
-            )
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                modules.forEach { item ->
+                    MoreRowItem(
+                        icon = item.icon,
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        onClick = item.onClick,
+                        testTag = item.testTag
+                    )
+                }
+            }
         }
     }
 }
@@ -424,6 +545,7 @@ private fun MoreRowItem(
     testTag: String
 ) {
     Card(
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
@@ -432,15 +554,34 @@ private fun MoreRowItem(
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-            Column(Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

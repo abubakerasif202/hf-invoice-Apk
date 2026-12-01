@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -64,6 +65,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,6 +132,7 @@ fun InvoiceListScreen(
     onCancelIdenticalPaymentReview: () -> Unit = {},
     onVoidInvoice: (invoiceId: String) -> Unit = {},
     onDuplicateInvoice: (invoiceId: String) -> Unit = {},
+    onQuickInvoiceClick: (() -> Unit)? = null,
     canWriteInvoices: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -152,13 +155,31 @@ fun InvoiceListScreen(
         },
         floatingActionButton = {
             if (canWriteInvoices && uiState.loadState is InvoicesLoadState.Loaded) {
-                FloatingActionButton(
-                    onClick = onCreateInvoiceClick,
-                    containerColor = ForestGreen,
-                    contentColor = PureWhite,
-                    modifier = Modifier.testTag("invoices_fab_create")
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = stringResource(id = R.string.invoices_fab_create))
+                    if (onQuickInvoiceClick != null) {
+                        SmallFloatingActionButton(
+                            onClick = onQuickInvoiceClick,
+                            containerColor = GoldAccent,
+                            contentColor = ForestCanopy,
+                            modifier = Modifier.testTag("invoices_fab_quick_create")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = stringResource(id = R.string.quick_invoice_title)
+                            )
+                        }
+                    }
+                    FloatingActionButton(
+                        onClick = onCreateInvoiceClick,
+                        containerColor = ForestGreen,
+                        contentColor = PureWhite,
+                        modifier = Modifier.testTag("invoices_fab_create")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(id = R.string.invoices_fab_create))
+                    }
                 }
             }
         }
@@ -205,10 +226,25 @@ fun InvoiceListScreen(
                                 .testTag("invoices_lazy_column")
                         ) {
                             item(key = "metrics_summary") {
+                                val nonVoid = remember(uiState.allInvoices) {
+                                    uiState.allInvoices.filter { it.status != InvoiceStatus.VOID }
+                                }
+                                val totalBilled = remember(nonVoid) {
+                                    nonVoid.fold(java.math.BigDecimal.ZERO) { acc, inv -> acc.add(inv.totalAmount) }
+                                }
+                                val totalOutstanding = remember(nonVoid) {
+                                    nonVoid.fold(java.math.BigDecimal.ZERO) { acc, inv -> acc.add(inv.balanceAmount) }
+                                }
+                                val totalCollected = remember(nonVoid) {
+                                    nonVoid.fold(java.math.BigDecimal.ZERO) { acc, inv -> acc.add(inv.paidAmount) }
+                                }
                                 InvoicesMetricsBanner(
                                     totalCount = uiState.allInvoices.size,
                                     outstandingCount = uiState.outstandingCount,
-                                    paidCount = uiState.paidCount
+                                    paidCount = uiState.paidCount,
+                                    totalBilledFormatted = InvoiceSummary.formatAud(totalBilled),
+                                    outstandingFormatted = InvoiceSummary.formatAud(totalOutstanding),
+                                    collectedFormatted = InvoiceSummary.formatAud(totalCollected)
                                 )
                             }
 
@@ -590,35 +626,71 @@ private fun InvoicesTopBar(
 }
 
 @Composable
-private fun InvoicesMetricsBanner(totalCount: Int, outstandingCount: Int, paidCount: Int) {
+private fun InvoicesMetricsBanner(
+    totalCount: Int,
+    outstandingCount: Int,
+    paidCount: Int,
+    totalBilledFormatted: String,
+    outstandingFormatted: String,
+    collectedFormatted: String
+) {
     Surface(
         shape = MaterialTheme.shapes.large,
-        shadowElevation = 3.dp,
-        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth().testTag("invoices_metrics_banner")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.horizontalGradient(colors = listOf(ForestCanopy, ForestGreen, ForestActive)))
-                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .background(Brush.linearGradient(colors = listOf(ForestCanopy, ForestGreen, ForestActive)))
+                .padding(horizontal = 18.dp, vertical = 18.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                MetricColumn(stringResource(id = R.string.invoices_metric_total), totalCount.toString(), PureWhite)
-                Box(Modifier.width(1.dp).height(34.dp).background(PureWhite.copy(alpha = 0.18f)))
-                MetricColumn(stringResource(id = R.string.invoices_metric_outstanding), outstandingCount.toString(), GoldAccent)
-                Box(Modifier.width(1.dp).height(34.dp).background(PureWhite.copy(alpha = 0.18f)))
-                MetricColumn(stringResource(id = R.string.invoices_metric_paid), paidCount.toString(), Color(0xFFB5E6CD))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MetricColumn(
+                        label = stringResource(id = R.string.invoices_metric_total),
+                        value = totalCount.toString(),
+                        subValue = totalBilledFormatted,
+                        accentColor = PureWhite
+                    )
+                    Box(Modifier.width(1.dp).height(44.dp).background(PureWhite.copy(alpha = 0.18f)))
+                    MetricColumn(
+                        label = stringResource(id = R.string.invoices_metric_outstanding),
+                        value = outstandingCount.toString(),
+                        subValue = outstandingFormatted,
+                        accentColor = GoldAccent
+                    )
+                    Box(Modifier.width(1.dp).height(44.dp).background(PureWhite.copy(alpha = 0.18f)))
+                    MetricColumn(
+                        label = stringResource(id = R.string.invoices_metric_paid),
+                        value = paidCount.toString(),
+                        subValue = collectedFormatted,
+                        accentColor = Color(0xFFB5E6CD)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MetricColumn(label: String, value: String, accentColor: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MetricColumn(label: String, value: String, subValue: String, accentColor: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(text = value, style = MaterialTheme.typography.headlineSmall, color = accentColor)
         Text(text = label.uppercase(), style = MaterialTheme.typography.labelSmall, color = PureWhite.copy(alpha = 0.8f))
+        Text(
+            text = subValue,
+            style = MaterialTheme.typography.labelSmall,
+            color = accentColor.copy(alpha = 0.92f),
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

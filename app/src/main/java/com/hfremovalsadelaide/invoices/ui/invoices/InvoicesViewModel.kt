@@ -66,6 +66,7 @@ data class CreateInvoiceFormState(
     @StringRes val customerAddressError: Int? = null,
     @StringRes val servicesPerformedError: Int? = null,
     @StringRes val totalAmountError: Int? = null,
+    @StringRes val issuedDateError: Int? = null,
     val isSubmitting: Boolean = false,
     val submissionError: String? = null,
     @StringRes val submissionErrorResId: Int? = null
@@ -190,7 +191,8 @@ internal class PendingPaymentRequests(
 
 class InvoicesViewModel internal constructor(
     private val repository: InvoiceApiRepository = InvoiceApiRepository(),
-    private val pendingPayments: PendingPaymentRequests = PendingPaymentRequests()
+    private val pendingPayments: PendingPaymentRequests = PendingPaymentRequests(),
+    private val isDemoMode: () -> Boolean = { false }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InvoicesUiState())
@@ -280,6 +282,12 @@ class InvoicesViewModel internal constructor(
     }
 
     fun loadRateCards() {
+        if (isDemoMode() && com.hfremovalsadelaide.invoices.data.PreviewDemoRepository.isAvailable) {
+            _uiState.update {
+                it.copy(rateCards = com.hfremovalsadelaide.invoices.data.PreviewDemoRepository.demoRateCards.filter { rc -> rc.active })
+            }
+            return
+        }
         viewModelScope.launch {
             val res = PlatformRepository.fetchRateCards()
             if (res is ApiResult.Success) {
@@ -592,7 +600,14 @@ class InvoicesViewModel internal constructor(
 
     fun onIssueDateChanged(isoDate: String) {
         _uiState.update { state ->
-            state.copy(form = state.form.copy(issuedDate = isoDate))
+            state.copy(
+                form = state.form.copy(
+                    issuedDate = isoDate,
+                    issuedDateError = null,
+                    submissionError = null,
+                    submissionErrorResId = null
+                )
+            )
         }
     }
 
@@ -657,6 +672,126 @@ class InvoicesViewModel internal constructor(
             totalAmount = amount,
             issuedDate = form.issuedDate,
             dueDate = form.dueDate,
+            issueImmediately = form.issueImmediately,
+            segment = form.segment,
+            rateCardId = form.rateCardId,
+            pickup = form.pickup.trim(),
+            delivery = form.delivery.trim(),
+            extraItems = form.extraItems
+        )
+
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    form = state.form.copy(
+                        isSubmitting = true,
+                        submissionError = null,
+                        submissionErrorResId = null
+                    )
+                )
+            }
+
+            when (val result = repository.createInvoice(request, currentState.companyConfig)) {
+                is InvoiceRepositoryResult.Success -> {
+                    _uiState.update { state ->
+                        state.copy(form = CreateInvoiceFormState())
+                    }
+                    loadInvoices(isPullRefresh = false)
+                    _events.tryEmit(
+                        InvoicesEvent.InvoiceSaved(
+                            invoiceId = result.data,
+                            wasIssued = request.issueImmediately
+                        )
+                    )
+                }
+
+                InvoiceRepositoryResult.AuthRequired -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            form = state.form.copy(
+                                isSubmitting = false,
+                                submissionErrorResId = R.string.create_invoice_auth_needed
+                            )
+                        )
+                    }
+                    _events.tryEmit(InvoicesEvent.RequireSignIn)
+                }
+
+                InvoiceRepositoryResult.NetworkError -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            form = state.form.copy(
+                                isSubmitting = false,
+                                submissionErrorResId = R.string.invoices_error_network
+                            )
+                        )
+                    }
+                }
+
+                is InvoiceRepositoryResult.ServerError -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            form = state.form.copy(
+                                isSubmitting = false,
+                                submissionError = result.message,
+                                submissionErrorResId = if (result.message.isNullOrBlank()) {
+                                    R.string.invoices_error_server
+                                } else null
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Streamlined submission path for QuickInvoiceForm, requiring only customer name,
+     * positive AUD total amount, and a valid ISO invoice date (YYYY-MM-DD).
+     */
+    fun submitQuickInvoice() {
+        val currentState = _uiState.value
+        val form = currentState.form
+        if (form.isSubmitting) return
+
+        val nameError = if (form.customerName.trim().isEmpty()) {
+            R.string.validation_customer_name_required
+        } else null
+
+        val parsedAmount = form.parsedAmount
+        val amountError = if (parsedAmount == null || parsedAmount <= BigDecimal.ZERO) {
+            R.string.validation_amount_invalid
+        } else null
+
+        val trimmedDate = form.issuedDate.trim()
+        val parsedDate = runCatching { java.time.LocalDate.parse(trimmedDate) }.getOrNull()
+        val dateError = if (parsedDate == null) {
+            R.string.validation_invoice_date_invalid
+        } else null
+
+        if (nameError != null || amountError != null || dateError != null) {
+            _uiState.update { state ->
+                state.copy(
+                    form = state.form.copy(
+                        customerNameError = nameError,
+                        totalAmountError = amountError,
+                        issuedDateError = dateError
+                    )
+                )
+            }
+            return
+        }
+
+        val amount = parsedAmount ?: return
+        val dueIso = parsedDate!!.plusDays(7).toString()
+        val request = CreateInvoiceRequest(
+            customerId = form.selectedCustomerId,
+            customerName = form.customerName.trim(),
+            customerAddress = form.customerAddress.trim().ifBlank { "Adelaide SA" },
+            servicesPerformed = form.servicesPerformed.trim().ifBlank { "Removalist services — Quick Invoice" },
+            totalAmount = amount,
+            issuedDate = trimmedDate,
+            dueDate = dueIso,
             issueImmediately = form.issueImmediately,
             segment = form.segment,
             rateCardId = form.rateCardId,
