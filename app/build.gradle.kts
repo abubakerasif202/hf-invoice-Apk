@@ -50,12 +50,6 @@ android {
     // that the Android Gradle Plugin generates automatically (~/.android/debug.keystore).
     val releaseSigning = loadReleaseSigning()
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
         if (releaseSigning != null) {
             create("release") {
                 storeFile = file(releaseSigning.getValue("storeFile"))
@@ -67,9 +61,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
-        }
         // QA copy of the debug app with its OWN package name (...invoices.qa). Instrumented tests target this copy,
         // so installing, running or uninstalling them can never touch the real app or its data.
         create("qa") {
