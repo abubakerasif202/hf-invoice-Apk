@@ -459,17 +459,20 @@ private fun SaveBar(session: ChargeReviewSession, busy: Boolean, onSave: () -> U
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(Modifier.weight(1f)) {
+            // The total keeps its full width on one line; the button takes what is left, so at large font sizes
+            // its label wraps instead of the amount.
+            Column {
                 Text("Total", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     "$${session.savedInvoice?.takeIf { upToDate }?.totals?.total ?: session.preview.total}",
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("charge_total")
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = Modifier.testTag("charge_total")
                 )
             }
             Button(
                 onClick = onSave,
                 enabled = !busy && !saving && !upToDate,
-                modifier = Modifier.heightIn(min = 52.dp).testTag("charge_save"),
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("charge_save"),
                 colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
             ) {
                 if (saving) {
