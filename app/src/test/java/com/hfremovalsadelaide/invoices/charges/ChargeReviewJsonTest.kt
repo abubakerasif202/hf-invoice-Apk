@@ -94,6 +94,65 @@ class ChargeReviewJsonTest {
         )
     }
 
+    /** A saved two-day draft made on the web, where each added day carries its own call-out (verifier B1). */
+    private val twoDayCallOut = JSONObject(
+        """{"data":{"customerId":"c1","job":"job-1","serviceFrom":"2026-12-01","serviceTo":"2026-12-02","internal":"Made on the web","days":[
+          {"date":"2026-12-01","start":"09:00","finish":"15:00","breakMinutes":0,"increment":1,"hours":"","rate":"148","movers":2,"truck":"","callHours":"1","callFee":"0","tax":"exclusive","note":""},
+          {"date":"2026-12-02","start":"09:00","finish":"15:00","breakMinutes":0,"increment":1,"hours":"","rate":"198","movers":3,"truck":"","callHours":"1","callFee":"20","tax":"none","note":""}],"items":[]}}"""
+    )
+
+    @Test
+    fun `saving a reopened draft keeps call-out on the day it was recorded`() {
+        val r = ChargeReviewJson.fromSavedRecord(twoDayCallOut, emptyMap()).withJobReference("REF-2")
+        val days = ChargeReviewJson.toInvoiceInput(r, null).getJSONArray("days")
+        assertEquals("1", days.getJSONObject(0).getString("callHours")); assertEquals("0", days.getJSONObject(0).getString("callFee"))
+        assertEquals("1", days.getJSONObject(1).getString("callHours")); assertEquals("20", days.getJSONObject(1).getString("callFee"))
+        assertEquals("198", days.getJSONObject(1).getString("rate")); assertEquals("none", days.getJSONObject(1).getString("tax"))
+        // Golden total from the server's calculate() for this record.
+        assertEquals("2545.60", ChargeBreakdown.of(r, GstRegistration.REGISTERED).total)
+    }
+
+    @Test
+    fun `splitting a later day does not copy its call-out onto the new part`() {
+        val r = ChargeReviewJson.fromSavedRecord(twoDayCallOut, emptyMap()).splitSegment(1, "12:00", 2, "148", FigureSource.MANUAL)
+        val days = ChargeReviewJson.toInvoiceInput(r, null).getJSONArray("days")
+        assertEquals(listOf("1", "1", "0"), (0 until days.length()).map { days.getJSONObject(it).getString("callHours") })
+    }
+
+    @Test
+    fun `removing the first day keeps the call-out recorded on the next day`() {
+        val r = ChargeReviewJson.fromSavedRecord(twoDayCallOut, emptyMap()).removeSegment(0)
+        assertEquals(CallOut("1", "20", FigureSource.SAVED_DRAFT), r.callOut)
+        val day = ChargeReviewJson.toInvoiceInput(r, null).getJSONArray("days").getJSONObject(0)
+        assertEquals("1", day.getString("callHours")); assertEquals("20", day.getString("callFee"))
+    }
+
+    @Test
+    fun `a draft made on the web keeps its internal notes when updated without a token`() {
+        val r = ChargeReviewJson.fromSavedRecord(twoDayCallOut, emptyMap())
+        assertEquals("Made on the web", ChargeReviewJson.toInvoiceInput(r, null).getString("internal"))
+    }
+
+    @Test
+    fun `overnight and fixed-price drafts keep their service end date`() {
+        val overnight = JSONObject(
+            """{"jobId":"j8","input":{"customerId":"c1","job":"j8","serviceFrom":"2026-12-01","serviceTo":"2026-12-02","internal":"",
+            "days":[{"date":"2026-12-01","start":"22:00","finish":"02:00","breakMinutes":0,"increment":1,"hours":"","rate":"148","movers":2,"truck":"","callHours":"0","callFee":"0","tax":"exclusive","note":""}],"items":[]}}"""
+        )
+        val fixed = JSONObject(
+            """{"jobId":"j9","newCustomer":{"name":"Pat"},"input":{"customerId":"","job":"j9","serviceFrom":"2026-12-01","serviceTo":"2026-12-02","internal":"","segment":"interstate",
+            "days":[],"items":[{"description":"Agreed fixed price","quantity":"1","unit":"fixed","rate":"3000","tax":"inclusive","discount":false,"note":""}]}}"""
+        )
+        listOf(overnight, fixed).forEach { d ->
+            val sent = ChargeReviewJson.toInvoiceInput(ChargeReviewJson.fromDraft(d, "B-1", mapOf("c1" to "X")), "t")
+            assertEquals("2026-12-01", sent.getString("serviceFrom")); assertEquals("2026-12-02", sent.getString("serviceTo"))
+        }
+        // Moving the service date keeps the overnight span.
+        val moved = ChargeReviewJson.fromDraft(overnight, null, emptyMap()).withServiceDate("2026-12-05")
+        val sent = ChargeReviewJson.toInvoiceInput(moved, null)
+        assertEquals("2026-12-05", sent.getString("serviceFrom")); assertEquals("2026-12-06", sent.getString("serviceTo"))
+    }
+
     @Test
     fun `a new customer is sent only when there is no existing customer id`() {
         val r = ChargeReviewJson.fromDraft(draft(), null, emptyMap())

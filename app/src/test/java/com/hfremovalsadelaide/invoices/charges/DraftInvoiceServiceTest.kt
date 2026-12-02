@@ -22,7 +22,7 @@ class DraftInvoiceServiceTest {
 
     /** A synthetic backend: it stores invoices like /api/manage and can lose the reply after committing. */
     private class Backend : JobsGateway {
-        enum class Reply { OK, LOST_AFTER_COMMIT, LOST_BEFORE_COMMIT, REJECT }
+        enum class Reply { OK, LOST_AFTER_COMMIT, LOST_BEFORE_COMMIT, REJECT, ERROR_AFTER_COMMIT }
 
         val invoices = linkedMapOf<String, JSONObject>()
         val customersCreated = mutableListOf<String>()
@@ -77,13 +77,18 @@ class DraftInvoiceServiceTest {
             data.put("number", "HF-20261201-INV-${100 + saves}")
             if (lookupsBeforeVisible > 0) pendingVisible = id to data else invoices[id] = data
             if (offlineAfterSave) recordsOffline = true
-            return if (reply == Reply.LOST_AFTER_COMMIT) JobsResult.Failure("No connection.", connectionUnavailable = true)
-            else JobsResult.Success(JSONObject().put("id", id).toString())
+            return when (reply) {
+                Reply.LOST_AFTER_COMMIT -> JobsResult.Failure("No connection.", connectionUnavailable = true)
+                Reply.ERROR_AFTER_COMMIT -> JobsResult.Failure("Request failed (504).")
+                else -> JobsResult.Success(JSONObject().put("id", id).toString())
+            }
         }
 
         override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> {
             updates++
             val old = invoices[id] ?: return JobsResult.Failure("Invoice not found.")
+            // The server validates customerId as a UUID and never creates a customer on update.
+            if (input.optString("customerId").isBlank()) return JobsResult.Failure("customerId: Invalid UUID")
             invoices[id] = JSONObject(input.toString()).put("number", old.getString("number"))
             return JobsResult.Success(JSONObject().put("id", id).toString())
         }
@@ -214,7 +219,10 @@ class DraftInvoiceServiceTest {
         val s = service(b)
         val outcome = s.save(open(s))
         assertTrue(outcome is DraftSave.Rejected)
-        assertEquals("Select an existing customer.", (outcome as DraftSave.Rejected).message)
+        assertEquals(
+            "Select an existing customer. Saving again checks the server first and will not create a second draft.",
+            (outcome as DraftSave.Rejected).message
+        )
         assertTrue(b.invoices.isEmpty()); assertTrue(waits.isEmpty())
     }
 
@@ -248,6 +256,42 @@ class DraftInvoiceServiceTest {
         val outcome = s.save(mine)
         assertTrue(outcome is DraftSave.Rejected)
         assertEquals(1, b.invoices.size)
+    }
+
+    @Test
+    fun `a confirmed save whose read-back failed can still be updated without a second customer`() = runTest {
+        val b = Backend().apply { offlineAfterSave = true }
+        val s = service(b)
+        val saved = (s.save(open(s)) as DraftSave.Saved).session
+        assertTrue(saved.review.customer.isNew)
+
+        b.recordsOffline = false
+        val updated = s.save(saved.copy(review = saved.review.withJobReference("REF-2"))) as DraftSave.Saved
+        assertEquals("cust-1", updated.session.review.customer.existingId)
+        assertEquals(listOf("cust-1"), b.customersCreated); assertEquals(1, b.invoices.size); assertEquals(1, b.updates)
+        assertEquals("cust-1", b.invoices.getValue("inv-1").getString("customerId"))
+    }
+
+    @Test
+    fun `a server error after the draft was committed is found instead of reported as not saved`() = runTest {
+        val b = Backend().apply { reply = Backend.Reply.ERROR_AFTER_COMMIT }
+        val s = service(b)
+        val outcome = s.save(open(s))
+        assertTrue(outcome is DraftSave.Saved)
+        assertEquals(1, b.invoices.size)
+    }
+
+    @Test
+    fun `the customer can be changed to another existing customer`() = runTest {
+        val b = Backend().apply { customersCreated += "cust-7" }
+        val s = service(b)
+        val session = open(s)
+        assertEquals("Synthetic Customer", session.customers["cust-7"])
+
+        val picked = session.copy(review = session.review.withCustomer(ReviewCustomer("cust-7", "Synthetic Customer", "", "", FigureSource.MANUAL)))
+        assertTrue(s.save(picked) is DraftSave.Saved)
+        assertEquals("cust-7", b.invoices.getValue("inv-1").getString("customerId"))
+        assertEquals("no customer is created when an existing one is chosen", listOf("cust-7"), b.customersCreated)
     }
 
     @Test

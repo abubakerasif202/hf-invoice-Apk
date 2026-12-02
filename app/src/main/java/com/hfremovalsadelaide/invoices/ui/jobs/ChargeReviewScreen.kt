@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.charges.BreakdownRow
 import com.hfremovalsadelaide.invoices.charges.CallOut
+import com.hfremovalsadelaide.invoices.charges.ReviewCustomer
 import com.hfremovalsadelaide.invoices.charges.ChargeReview
 import com.hfremovalsadelaide.invoices.charges.ChargeReviewSession
 import com.hfremovalsadelaide.invoices.charges.ExtraCharge
@@ -104,6 +105,7 @@ fun ChargeReviewScreen(
     val preview = session.preview
     val locked = session.phase == SavePhase.SAVING || session.phase == SavePhase.UNKNOWN
     var splitting by remember { mutableStateOf<Int?>(null) }
+    var choosingCustomer by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize().testTag("charge_review_screen"),
@@ -140,7 +142,7 @@ fun ChargeReviewScreen(
                     review.warnings.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
                 }
             }
-            item { CustomerCard(review, locked, onEdit) }
+            item { CustomerCard(review, locked, onChooseCustomer = { choosingCustomer = true }, onEdit = onEdit) }
             itemsIndexed(review.segments, key = { i, _ -> "segment-$i" }) { index, segment ->
                 SegmentCard(
                     index = index, segment = segment, canRemove = review.segments.size > 1, locked = locked,
@@ -154,6 +156,18 @@ fun ChargeReviewScreen(
             item { BreakdownCard(session, preview.rows, onPreviewPdf) }
             item { Spacer(Modifier.heightIn(min = 24.dp)) }
         }
+    }
+
+    if (choosingCustomer) {
+        CustomerPickerDialog(
+            customers = session.customers,
+            allowNew = session.savedInvoice == null,
+            onDismiss = { choosingCustomer = false },
+            onPick = { picked ->
+                choosingCustomer = false
+                onEdit { it.withCustomer(picked) }
+            }
+        )
     }
 
     splitting?.let { index ->
@@ -231,7 +245,12 @@ private fun Field(
 }
 
 @Composable
-private fun CustomerCard(review: ChargeReview, locked: Boolean, onEdit: ((ChargeReview) -> ChargeReview) -> Unit) {
+private fun CustomerCard(
+    review: ChargeReview,
+    locked: Boolean,
+    onChooseCustomer: () -> Unit,
+    onEdit: ((ChargeReview) -> ChargeReview) -> Unit
+) {
     val c = review.customer
     HfSectionCard(title = "Customer and job") {
         SourceTags("Customer" to c.source)
@@ -243,6 +262,9 @@ private fun CustomerCard(review: ChargeReview, locked: Boolean, onEdit: ((Charge
         } else {
             Text(c.name.ifBlank { "Existing customer" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Existing customer record. Edit their details in Customers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OutlinedButton(onClick = onChooseCustomer, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp).testTag("charge_change_customer")) {
+            Text(if (c.isNew) "Use an existing customer" else "Change customer")
         }
         Field("Job reference on invoice", review.jobReference, { v -> onEdit { it.withJobReference(v) } }, !locked, Modifier.fillMaxWidth().testTag("charge_reference"))
         Field(
@@ -288,6 +310,17 @@ private fun SegmentCard(
             style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ForestGreen,
             modifier = Modifier.testTag("charge_segment_hours_$index")
         )
+        if (index > 0 && segment.callOut.isCharged) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Call-out on this day: ${segment.callOut.hours} h at this rate" +
+                        (if ((segment.callOut.fee.toBigDecimalOrNull()?.signum() ?: 0) > 0) " + $${segment.callOut.fee} fee" else "") +
+                        " (${segment.callOut.source.label})",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("charge_segment_callout_$index")
+                )
+                TextButton(onClick = { onChange { it.copy(callOut = CallOut.NONE) } }, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove call-out") }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onSplit, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp).testTag("charge_split_$index")) { Text("Crew changed") }
             if (canRemove) TextButton(onClick = onRemove, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
@@ -401,7 +434,7 @@ private fun BreakdownCard(session: ChargeReviewSession, rows: List<BreakdownRow>
 }
 
 @Composable
-private fun TotalLine(label: String, value: String, strong: Boolean = false, modifier: Modifier = Modifier) {
+private fun TotalLine(label: String, value: String, modifier: Modifier = Modifier, strong: Boolean = false) {
     Row(modifier.fillMaxWidth()) {
         val style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge
         Text(label, Modifier.weight(1f), style = style, fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal)
@@ -509,3 +542,45 @@ private fun SplitCrewDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
+
+/** Picks an existing customer for the draft, or (before the first save) a new one created with it. */
+@Composable
+private fun CustomerPickerDialog(
+    customers: Map<String, String>,
+    allowNew: Boolean,
+    onDismiss: () -> Unit,
+    onPick: (ReviewCustomer) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(query, customers) {
+        customers.entries.filter { it.value.isNotBlank() && it.value.contains(query.trim(), ignoreCase = true) }
+            .sortedBy { it.value.lowercase() }.take(MAX_CUSTOMER_MATCHES)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose customer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, label = { Text("Search by name") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customer_search")
+                )
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    itemsIndexed(matches, key = { _, e -> e.key }) { _, e ->
+                        TextButton(
+                            onClick = { onPick(ReviewCustomer(e.key, e.value, "", "", FigureSource.MANUAL)) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("customer_option_${e.key}")
+                        ) { Text(e.value, Modifier.fillMaxWidth()) }
+                    }
+                }
+                if (matches.isEmpty()) Text("No customer matches.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            if (allowNew) TextButton(onClick = { onPick(ReviewCustomer(null, query.trim(), "", "", FigureSource.MANUAL)) }) { Text("New customer") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private const val MAX_CUSTOMER_MATCHES = 40

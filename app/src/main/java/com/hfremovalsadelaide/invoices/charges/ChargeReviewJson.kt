@@ -35,13 +35,14 @@ object ChargeReviewJson {
             customer = customer,
             jobReference = input.text("description").ifBlank { bookingReference.orEmpty() },
             serviceDate = input.text("serviceFrom"),
-            segments = days.map { segment(it, FigureSource.TIME_LOG, rateSource, FigureSource.BOOKING) },
-            callOut = callOut(days, rateSource),
+            segments = segments(days, FigureSource.TIME_LOG, rateSource, FigureSource.BOOKING),
+            callOut = callOut(days.firstOrNull(), rateSource),
             extras = input.optJSONArray("items").objects().map { item ->
                 extra(item, if (item.text("note").startsWith("From ")) FigureSource.QUOTE else FigureSource.BOOKING)
             },
             warnings = draft.optJSONArray("warnings")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty().filter { it.isNotBlank() },
-            baseInputJson = input.toString()
+            baseInputJson = input.toString(),
+            serviceEndDate = input.text("serviceTo")
         )
     }
 
@@ -58,12 +59,19 @@ object ChargeReviewJson {
             customer = ReviewCustomer(customerId, customerId?.let { customers[it] }.orEmpty(), "", "", FigureSource.SAVED_DRAFT),
             jobReference = data.text("description"),
             serviceDate = data.text("serviceFrom").ifBlank { days.firstOrNull()?.text("date").orEmpty() },
-            segments = days.map { segment(it, FigureSource.SAVED_DRAFT, FigureSource.SAVED_DRAFT, FigureSource.SAVED_DRAFT) },
-            callOut = callOut(days, FigureSource.SAVED_DRAFT),
+            segments = segments(days, FigureSource.SAVED_DRAFT, FigureSource.SAVED_DRAFT, FigureSource.SAVED_DRAFT),
+            callOut = callOut(days.firstOrNull(), FigureSource.SAVED_DRAFT),
             extras = data.optJSONArray("items").objects().map { extra(it, FigureSource.SAVED_DRAFT) },
-            baseInputJson = data.toString()
+            baseInputJson = data.toString(),
+            serviceEndDate = data.text("serviceTo")
         )
     }
+
+    /** The first day's call-out is edited as the review's call-out; later days keep the call-out recorded on them. */
+    private fun segments(days: List<JSONObject>, time: FigureSource, rate: FigureSource, movers: FigureSource) =
+        days.mapIndexed { i, day ->
+            segment(day, time, rate, movers).copy(callOut = if (i == 0) CallOut.NONE else callOut(day, rate))
+        }
 
     private fun segment(day: JSONObject, time: FigureSource, rate: FigureSource, movers: FigureSource) = LabourSegment(
         date = day.text("date"),
@@ -82,10 +90,10 @@ object ChargeReviewJson {
         moversSource = movers
     )
 
-    /** The server stores call-out on the first service-day row; it is shown and edited as one separate charge. */
-    private fun callOut(days: List<JSONObject>, source: FigureSource): CallOut {
-        val hours = days.sumOf { it.text("callHours").toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO }
-        val fee = days.sumOf { it.text("callFee").toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO }
+    /** The call-out recorded on one service-day row, which the server charges at that row's rate and tax. */
+    private fun callOut(day: JSONObject?, source: FigureSource): CallOut {
+        val hours = day?.text("callHours")?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+        val fee = day?.text("callFee")?.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
         return if (hours.signum() == 0 && fee.signum() == 0) CallOut.NONE.copy(source = source)
         else CallOut(hours.stripTrailingZeros().toPlainString(), fee.stripTrailingZeros().toPlainString(), source)
     }
@@ -108,14 +116,20 @@ object ChargeReviewJson {
     fun toInvoiceInput(review: ChargeReview, attemptToken: String?): JSONObject {
         val input = JSONObject(review.baseInputJson)
         input.remove("newCustomer")
-        val dates = review.segments.map { it.date }.filter { ChargeReview.DATE.matches(it) }.sorted()
+        val from = review.segments.map { it.date }.filter { ChargeReview.DATE.matches(it) }.minOrNull() ?: review.serviceDate
+        // The end date is never pulled back before work that runs past midnight, or before the stored end date.
+        val ends = review.segments.filter { ChargeReview.DATE.matches(it.date) }.map { s ->
+            val overnight = (LabourSegment.clockMinutes(s.finish) ?: 0) < (LabourSegment.clockMinutes(s.start) ?: 0)
+            if (overnight) ChargeReview.shiftDate(s.date, "2000-01-01", "2000-01-02") else s.date
+        }
+        val to = (ends + review.serviceEndDate + from).filter { ChargeReview.DATE.matches(it) }.maxOrNull() ?: from
         input.put("customerId", review.customer.existingId.orEmpty())
             .put("job", review.jobId)
             .put("description", review.jobReference.trim())
-            .put("serviceFrom", dates.firstOrNull() ?: review.serviceDate)
-            .put("serviceTo", dates.lastOrNull() ?: review.serviceDate)
-        val internal = input.text("internal").replace(ATTEMPT, "")
-        input.put("internal", if (attemptToken.isNullOrBlank()) internal else internal + ATTEMPT_MARK + attemptToken)
+            .put("serviceFrom", from)
+            .put("serviceTo", to)
+        // Only a new draft is marked; an existing draft's internal notes are written back untouched.
+        if (!attemptToken.isNullOrBlank()) input.put("internal", input.text("internal").replace(ATTEMPT, "") + ATTEMPT_MARK + attemptToken)
         input.put("days", JSONArray().apply {
             review.segments.forEachIndexed { i, s ->
                 put(
@@ -124,8 +138,8 @@ object ChargeReviewJson {
                         .put("breakMinutes", s.breakMinutes).put("increment", s.increment)
                         .put("hours", s.hoursOverride.trim()).put("rate", s.rate.trim()).put("movers", s.movers)
                         .put("truck", s.truck).put("tax", s.tax.server).put("note", s.note)
-                        .put("callHours", if (i == 0) review.callOut.hours.trim() else "0")
-                        .put("callFee", if (i == 0) review.callOut.fee.trim() else "0")
+                        .put("callHours", review.callOutAt(i).hours.trim())
+                        .put("callFee", review.callOutAt(i).fee.trim())
                 )
             }
         })

@@ -54,7 +54,12 @@ data class LabourSegment(
     val increment: Int = 1,
     val timeSource: FigureSource,
     val rateSource: FigureSource,
-    val moversSource: FigureSource
+    val moversSource: FigureSource,
+    /**
+     * Call-out recorded on this day of a saved draft. Only later days use it: the first labour line is charged
+     * [ChargeReview.callOut], which staff edit as one separate charge.
+     */
+    val callOut: CallOut = CallOut.NONE
 ) {
     /** Minutes between start and finish; a finish before the start runs past midnight, as on the server. */
     fun spanMinutes(): Int? {
@@ -93,7 +98,7 @@ data class LabourSegment(
     }
 }
 
-/** Call-out time and fee. Kept apart from working hours and charged once, on the first labour segment. */
+/** Call-out time and fee, kept apart from working hours and charged at the rate of the labour line it is recorded on. */
 data class CallOut(val hours: String, val fee: String, val source: FigureSource) {
     val isCharged: Boolean get() = (hours.toBigDecimalOrNull()?.signum() ?: 0) > 0 || (fee.toBigDecimalOrNull()?.signum() ?: 0) > 0
 
@@ -139,18 +144,27 @@ data class ChargeReview(
     val extras: List<ExtraCharge>,
     val warnings: List<String> = emptyList(),
     /** The server's draft input, kept so fields this screen does not edit (terms, addresses, notes) are preserved. */
-    val baseInputJson: String = "{}"
+    val baseInputJson: String = "{}",
+    /** The last service date (Adelaide). Later than [serviceDate] for overnight, multi-day and some fixed-price jobs. */
+    val serviceEndDate: String = ""
 ) {
     fun withCustomer(value: ReviewCustomer) = copy(customer = value)
     fun withJobReference(value: String) = copy(jobReference = value)
     fun withCallOut(value: CallOut) = copy(callOut = value)
     fun withExtras(value: List<ExtraCharge>) = copy(extras = value)
 
-    /** Moves the labour on the old service date to the new one. Later days of a multi-day job keep their dates. */
+    /**
+     * Moves the labour on the old service date to the new one; later days of a multi-day job keep their dates.
+     * The service end date moves by the same number of days, so an overnight or multi-day span is kept.
+     */
     fun withServiceDate(value: String) = copy(
         serviceDate = value,
-        segments = segments.map { if (it.date == serviceDate) it.copy(date = value) else it }
+        segments = segments.map { if (it.date == serviceDate) it.copy(date = value) else it },
+        serviceEndDate = shiftDate(serviceEndDate, serviceDate, value)
     )
+
+    /** The call-out charged with the labour line at [index]: the edited call-out on the first line, the recorded one later. */
+    fun callOutAt(index: Int): CallOut = if (index == 0) callOut else segments.getOrNull(index)?.callOut ?: CallOut.NONE
 
     /** Applies an edit and records it as manual wherever the time, crew or rate changed. */
     fun updateSegment(index: Int, edit: (LabourSegment) -> LabourSegment): ChargeReview {
@@ -166,8 +180,16 @@ data class ChargeReview(
         return copy(segments = segments.toMutableList().also { it[index] = marked })
     }
 
-    fun removeSegment(index: Int) =
-        if (index in segments.indices) copy(segments = segments.filterIndexed { i, _ -> i != index }) else this
+    /**
+     * Removes a labour line. When the first line goes, a call-out recorded on the next line becomes the call-out
+     * staff edit; otherwise the call-out stays with the new first line.
+     */
+    fun removeSegment(index: Int): ChargeReview {
+        if (index !in segments.indices) return this
+        val rest = segments.filterIndexed { i, _ -> i != index }
+        if (index != 0 || rest.isEmpty() || !rest[0].callOut.isCharged) return copy(segments = rest)
+        return copy(callOut = rest[0].callOut, segments = rest.toMutableList().also { it[0] = it[0].copy(callOut = CallOut.NONE) })
+    }
 
     /**
      * Splits one segment at an Adelaide clock time into two, for example four movers until 16:30 and two after.
@@ -188,7 +210,7 @@ data class ChargeReview(
         )
         val second = seg.copy(
             start = at, hoursOverride = "", breakMinutes = if (breakOnFirst) 0 else seg.breakMinutes,
-            movers = movers, rate = rate, note = "",
+            movers = movers, rate = rate, note = "", callOut = CallOut.NONE,
             timeSource = FigureSource.MANUAL, rateSource = rateSource, moversSource = FigureSource.MANUAL
         )
         return copy(segments = segments.toMutableList().also { it[index] = first; it.add(index + 1, second) })
@@ -211,6 +233,9 @@ data class ChargeReview(
         }
         if (!DECIMAL.matches(callOut.hours) || !DECIMAL.matches(callOut.fee)) add("Call-out: enter hours and fee as numbers.")
         if (callOut.isCharged && segments.isEmpty()) add("Call-out needs a labour line to be charged at its rate.")
+        segments.forEachIndexed { i, s ->
+            if (i > 0 && (!DECIMAL.matches(s.callOut.hours) || !DECIMAL.matches(s.callOut.fee))) add("Labour ${i + 1}: the recorded call-out is not a number.")
+        }
         extras.forEachIndexed { i, e ->
             if (e.description.isBlank()) add("Charge ${i + 1}: enter a description.")
             if (!DECIMAL.matches(e.quantity) || !DECIMAL.matches(e.rate)) add("Charge ${i + 1}: enter quantity and amount as numbers.")
@@ -221,6 +246,12 @@ data class ChargeReview(
         /** The server's money and quantity format (`lib/model.ts` `decimal`). */
         val DECIMAL = Regex("^\\d{1,7}(\\.\\d{1,4})?$")
         val DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+        /** Moves [date] by the days between [from] and [to]; returns it unchanged when any of them is not a date. */
+        fun shiftDate(date: String, from: String, to: String): String = runCatching {
+            val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.parse(from), java.time.LocalDate.parse(to))
+            java.time.LocalDate.parse(date).plusDays(days).toString()
+        }.getOrDefault(date)
     }
 }
 
@@ -277,17 +308,18 @@ data class ChargeBreakdown(
                     LineKind.LABOUR, "${s.date} · Labour", hours.setScale(6, RoundingMode.HALF_UP).toPlainString(), s.rate, "hr",
                     treatment(s.tax), "", detail, if (s.timeSource == FigureSource.MANUAL) FigureSource.MANUAL else s.rateSource
                 ) to exact
-                if (index == 0 && dec(review.callOut.hours).signum() > 0) {
+                val call = review.callOutAt(index)
+                if (dec(call.hours).signum() > 0) {
                     rows += BreakdownRow(
-                        LineKind.CALL_OUT, "${s.date} · Call-out", review.callOut.hours, s.rate, "hr", treatment(s.tax), "",
-                        "Charged at the labour rate above", review.callOut.source
-                    ) to dec(review.callOut.hours).multiply(dec(s.rate), MC)
+                        LineKind.CALL_OUT, "${s.date} · Call-out", call.hours, s.rate, "hr", treatment(s.tax), "",
+                        "Charged at the labour rate above", call.source
+                    ) to dec(call.hours).multiply(dec(s.rate), MC)
                 }
-                if (index == 0 && dec(review.callOut.fee).signum() > 0) {
+                if (dec(call.fee).signum() > 0) {
                     rows += BreakdownRow(
-                        LineKind.CALL_OUT_FEE, "${s.date} · Call-out fee", "1", review.callOut.fee, "fee", treatment(s.tax), "",
-                        "", review.callOut.source
-                    ) to dec(review.callOut.fee)
+                        LineKind.CALL_OUT_FEE, "${s.date} · Call-out fee", "1", call.fee, "fee", treatment(s.tax), "",
+                        "", call.source
+                    ) to dec(call.fee)
                 }
             }
             review.extras.forEach { e ->

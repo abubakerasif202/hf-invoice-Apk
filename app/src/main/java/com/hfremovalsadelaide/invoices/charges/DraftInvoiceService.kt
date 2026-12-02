@@ -24,7 +24,9 @@ data class ChargeReviewSession(
     /** Edits made since the draft was last saved on the server. */
     val unsavedChanges: Boolean = false,
     /** Set when the server's saved total differs from the preview. The server's figure is the one that counts. */
-    val discrepancy: String? = null
+    val discrepancy: String? = null,
+    /** Existing customers by id, so the draft can be moved to another customer. */
+    val customers: Map<String, String> = emptyMap()
 ) {
     val preview: ChargeBreakdown get() = ChargeBreakdown.of(review, gst)
 }
@@ -91,7 +93,7 @@ class DraftInvoiceService(
                 ChargeReviewSession(
                     review = review, gst = context.gst, defaultTax = context.defaultTax,
                     attemptToken = ChargeReviewJson.attemptToken(draft.internal) ?: newToken(),
-                    savedInvoice = draft, phase = SavePhase.SAVED,
+                    savedInvoice = draft, phase = SavePhase.SAVED, customers = context.customers,
                     notice = "Reopened draft ${draft.number} saved for this job. Changes update the same draft.",
                     discrepancy = discrepancy(review, context.gst, draft)
                 )
@@ -99,7 +101,7 @@ class DraftInvoiceService(
         }
         return when (val r = gateway.invoiceDraft(jobId)) {
             is JobsResult.Success -> runCatching { ChargeReviewJson.fromDraft(r.value, bookingReference, context.customers) }.fold(
-                { DraftOpen.Ready(ChargeReviewSession(it.copy(jobId = jobId), context.gst, context.defaultTax, newToken())) },
+                { DraftOpen.Ready(ChargeReviewSession(it.copy(jobId = jobId), context.gst, context.defaultTax, newToken(), customers = context.customers)) },
                 { DraftOpen.Failed("The server returned an unexpected draft.") }
             )
             is JobsResult.Failure -> DraftOpen.Failed(r.message)
@@ -141,24 +143,52 @@ class DraftInvoiceService(
             is JobsResult.Success -> confirm(session, idFrom(r.value))
             is JobsResult.Failure ->
                 if (r.connectionUnavailable) resolveLostCreate(session)
-                else DraftSave.Rejected(editing(session), r.message)
+                else resolveFailedCreate(session, r.message)
             JobsResult.AuthRequired -> DraftSave.AuthRequired(editing(session))
         }
     }
 
     /** Updating a saved draft writes the same record again, so retrying it can never duplicate anything. */
     private suspend fun update(session: ChargeReviewSession, id: String): DraftSave {
-        val input = ChargeReviewJson.toInvoiceInput(session.review, session.attemptToken)
+        // A draft saved with a new customer whose read-back failed has no customer id yet. The server created that
+        // customer with the draft, so its id is read back first; a new customer is never sent again on update.
+        val current = if (session.review.customer.isNew) when (val l = lookup(session.review.jobId)) {
+            is Lookup.Found -> l.context.findId(id)?.let { withServerCustomer(session, l.context, it) }
+                ?: return DraftSave.Rejected(editing(session), "The saved draft could not be found. Close this review and open the job again.")
+            is Lookup.Failed -> return DraftSave.NotSaved(
+                editing(session),
+                if (l.offline) "Not saved. Connect to the internet and save again." else "Not saved. ${l.message}"
+            )
+            Lookup.AuthRequired -> return DraftSave.AuthRequired(editing(session))
+        } else session
+        val input = ChargeReviewJson.toInvoiceInput(current.review, attemptToken = null)
         return when (val r = gateway.updateInvoiceDraft(id, input)) {
-            is JobsResult.Success -> confirm(session, id)
+            is JobsResult.Success -> confirm(current, id)
             is JobsResult.Failure ->
                 if (r.connectionUnavailable) DraftSave.NotSaved(
-                    editing(session),
-                    "The update to ${session.savedInvoice?.number.orEmpty().ifBlank { "the draft" }} was not confirmed. Saving again is safe: it updates the same draft."
-                ) else DraftSave.Rejected(editing(session), r.message)
-            JobsResult.AuthRequired -> DraftSave.AuthRequired(editing(session))
+                    editing(current),
+                    "The update to ${current.savedInvoice?.number.orEmpty().ifBlank { "the draft" }} was not confirmed. Saving again is safe: it updates the same draft."
+                ) else DraftSave.Rejected(editing(current), r.message)
+            JobsResult.AuthRequired -> DraftSave.AuthRequired(editing(current))
         }
     }
+
+    /**
+     * The server answered with an error (for example a gateway timeout), which does not prove nothing was saved.
+     * The attempt is looked up once before the error is shown.
+     */
+    private suspend fun resolveFailedCreate(session: ChargeReviewSession, message: String): DraftSave =
+        when (val l = lookup(session.review.jobId)) {
+            is Lookup.Found -> l.context.findAttempt(session.attemptToken)?.let {
+                adopt(session, l.context, it, "The server reported an error, but it had saved this draft as ${it.number}. Nothing was duplicated.")
+            } ?: DraftSave.Rejected(editing(session), "$message Saving again checks the server first and will not create a second draft.")
+            is Lookup.Failed -> DraftSave.Unknown(
+                session.copy(phase = SavePhase.UNKNOWN, notice = null),
+                "The server reported an error ($message) and could not be checked afterwards. " +
+                    "Saving again checks the server first and will not create a second draft."
+            )
+            Lookup.AuthRequired -> DraftSave.AuthRequired(editing(session))
+        }
 
     private suspend fun resolveLostCreate(session: ChargeReviewSession): DraftSave {
         repeat(LOOKUPS_AFTER_LOST_REPLY) { attempt ->
@@ -175,7 +205,10 @@ class DraftInvoiceService(
                 Lookup.AuthRequired -> return DraftSave.AuthRequired(editing(session))
             }
         }
-        return DraftSave.NotSaved(editing(session), "The draft was not saved (the server has no record of it). You can save again.")
+        return DraftSave.NotSaved(
+            editing(session),
+            "The server has no record of this draft yet. Saving again checks the server first and will not create a second draft."
+        )
     }
 
     /** After a successful save, reads the draft back so its server totals, number and customer are the ones shown. */
@@ -196,6 +229,17 @@ class DraftInvoiceService(
 
     /** Takes the server's stored draft as the truth: its id, number, customer and totals. */
     private fun adopt(session: ChargeReviewSession, context: InvoiceContext, invoice: JobInvoice, notice: String): DraftSave.Saved {
+        val adopted = withServerCustomer(session, context, invoice)
+        return DraftSave.Saved(
+            adopted.copy(
+                gst = context.gst, defaultTax = context.defaultTax, savedInvoice = invoice,
+                phase = SavePhase.SAVED, notice = notice, discrepancy = discrepancy(adopted.review, session.gst, invoice)
+            )
+        )
+    }
+
+    /** The stored draft's customer and fields, keeping the lines and edits in this review. */
+    private fun withServerCustomer(session: ChargeReviewSession, context: InvoiceContext, invoice: JobInvoice): ChargeReviewSession {
         val data = invoice.record.optJSONObject("data") ?: JSONObject()
         val customerId = data.optString("customerId").ifBlank { null }
         val review = session.review.copy(
@@ -205,12 +249,7 @@ class DraftInvoiceService(
             ) else session.review.customer,
             baseInputJson = data.toString()
         )
-        return DraftSave.Saved(
-            session.copy(
-                review = review, gst = context.gst, defaultTax = context.defaultTax, savedInvoice = invoice,
-                phase = SavePhase.SAVED, notice = notice, discrepancy = discrepancy(review, session.gst, invoice)
-            )
-        )
+        return session.copy(review = review, customers = context.customers)
     }
 
     /** Compares the server's saved total with the preview staff saw (calculated with [previewGst]). */
