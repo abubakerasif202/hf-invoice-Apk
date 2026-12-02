@@ -67,6 +67,7 @@ object PreviewDemoRepository {
             "jobs.write",
             "invoices.read",
             "invoices.manage",
+            "invoice.draft",
             "crm.read",
             "crm.manage",
             "fleet.read",
