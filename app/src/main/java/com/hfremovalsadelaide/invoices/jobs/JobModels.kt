@@ -274,6 +274,17 @@ interface JobsGateway {
     suspend fun savePreferences(prefs: Map<NotificationCategory, Boolean>): JobsResult<String>
     suspend fun saveInvoiceDraft(input: org.json.JSONObject, newCustomer: org.json.JSONObject?): JobsResult<String>
 
+    /**
+     * GET /api/manage: GST settings, customers and invoice records with server-calculated totals. Used to find an
+     * invoice already linked to a job before drafting another, and to confirm a save whose reply was lost.
+     */
+    suspend fun invoiceRecords(): JobsResult<org.json.JSONObject> =
+        JobsResult.Failure("Invoice records are not available.")
+
+    /** Saves changes to an existing DRAFT invoice (POST /api/manage `save` with its id). Never issues it. */
+    suspend fun updateInvoiceDraft(id: String, input: org.json.JSONObject): JobsResult<String> =
+        JobsResult.Failure("Updating a draft invoice is not available.")
+
     suspend fun assignJob(
         id: String,
         staffAssignments: List<Triple<String?, String, String>>,

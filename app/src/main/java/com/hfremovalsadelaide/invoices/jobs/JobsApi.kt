@@ -275,6 +275,12 @@ object JobsApi : JobsGateway {
         return call("POST", "/api/manage", JSONObject().put("action", "save").put("id", "").put("data", data)) { JobsResult.Success(it) }
     }
 
+    override suspend fun invoiceRecords(): JobsResult<JSONObject> =
+        call("GET", "/api/manage", null) { JobsResult.Success(JSONObject(it)) }
+
+    override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> =
+        call("POST", "/api/manage", JSONObject().put("action", "save").put("id", id).put("data", input)) { JobsResult.Success(it) }
+
     override suspend fun assignJob(
         id: String,
         staffAssignments: List<Triple<String?, String, String>>,
