@@ -20,6 +20,20 @@ The native app brings together the dashboard, jobs and dispatch, customers, invo
 
 The backend is the source of truth for customer, invoice, payment and GST records. An account-scoped, encrypted cache supports offline job access and approved field updates. The app clears private cached data and pending document shares when the active account changes.
 
+## Invoicing a completed job
+
+Owners and admins (`invoice.draft` and `invoices.manage`) open a completed job and tap **Review charges & draft invoice**.
+
+- **The server is checked first.** If the job already has a saved draft, that draft is reopened with its lines. If it already has an issued, paid or overdue invoice, no second draft is created. This check needs a connection.
+- **Review and edit** the customer, the job reference printed on the invoice, the service date (Adelaide), each labour segment (start, finish, break, hours charged, movers, rate), call-out hours and fee, and approved extras such as wrapping, packing materials and heavy items.
+- **Crew changes.** *Crew changed* splits a labour segment at the time the crew changed. For example, 10:00–19:00 split at 16:30 gives 6.5 hours for four movers and 2.5 hours for two, each at its own rate. Active rate cards for the new crew size are offered.
+- **Separate lines.** Working hours, call-out (charged once, at the first labour segment's rate) and every extra each become their own invoice line.
+- **Where figures came from.** Each figure is tagged *Time log*, *Booking*, *Rate card*, *Accepted quote*, *Manual edit* or *Saved draft*.
+- **Breakdown before saving.** Lines, subtotal, GST and total are shown using the same calculation as the server. The GST treatment follows the company's GST registration.
+- **The server is the authority.** After saving, the server's invoice number and totals are shown. Any difference from the preview is flagged for review.
+- **Draft only.** Saving creates or updates a draft. Issuing and sending stay in **Invoices**. **Preview invoice PDF** downloads the real PDF of the saved draft.
+- **Safe to retry.** Each new draft carries an attempt marker in its internal notes. If the connection drops after the server accepted a save, the app finds that draft before offering a retry, so a retry never creates a second draft or a second customer.
+
 ## Downloads, sessions and navigation
 
 - **Expired session.** If the server answers a PDF/CSV request with 401/403, redirects to a page on the site (the login), or returns an HTML page instead of a document, the app shows **Session Expired — Sign In Again** and opens the login page. Redirects are never followed with the session cookie.
