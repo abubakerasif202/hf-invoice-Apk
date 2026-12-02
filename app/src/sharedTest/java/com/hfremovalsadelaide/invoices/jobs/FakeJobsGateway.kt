@@ -140,11 +140,43 @@ class FakeJobsGateway(initial: List<Job>) : JobsGateway {
                 .put("status", "draft")
                 .put("workingMinutes", job.workingMinutes)
                 .put("warnings", JSONArray().put("No matching truck package, so the hourly rate is 0. Enter the agreed rate before issuing."))
-                .put("newCustomer", JSONObject().put("name", job.customerName ?: "Test Customer"))
-                .put("input", JSONObject().put("serviceFrom", LocalDate.now().toString()).put("pickup", job.pickup ?: "")
+                .put("jobId", job.id)
+                .put("newCustomer", JSONObject().put("name", job.customerName ?: "Test Customer").put("phone", job.customerPhone ?: ""))
+                .put("input", JSONObject().put("serviceFrom", SERVICE_DATE).put("serviceTo", SERVICE_DATE).put("pickup", job.pickup ?: "")
+                    .put("customerId", "").put("job", job.id).put("internal", "Created from job ${job.id}")
                     .put("delivery", job.destination ?: "")
-                    .put("days", JSONArray().put(JSONObject().put("start", "09:00").put("finish", "13:00").put("breakMinutes", job.breakMinutes).put("rate", "0").put("movers", 2))))
+                    .put("days", JSONArray().put(
+                        JSONObject().put("date", SERVICE_DATE).put("start", "10:00").put("finish", "19:00").put("breakMinutes", job.breakMinutes)
+                            .put("increment", 1).put("hours", "").put("rate", "0").put("movers", 4).put("truck", "TEST TRUCK")
+                            .put("callHours", "0").put("callFee", "0").put("tax", "none").put("note", "")
+                    ))
+                    .put("items", JSONArray()))
         )
+    }
+
+    /** Saved fixture drafts by id, shaped like /api/manage records (synthetic only). */
+    val invoiceStore = linkedMapOf<String, JSONObject>()
+
+    override suspend fun invoiceRecords(): JobsResult<JSONObject> {
+        calls += "records"
+        val records = JSONArray()
+        invoiceStore.forEach { (id, data) ->
+            val review = com.hfremovalsadelaide.invoices.charges.ChargeReviewJson.fromSavedRecord(JSONObject().put("data", data), emptyMap())
+            val b = com.hfremovalsadelaide.invoices.charges.ChargeBreakdown.of(review, com.hfremovalsadelaide.invoices.charges.GstRegistration.UNREGISTERED)
+            records.put(JSONObject().put("id", id).put("number", data.optString("number")).put("status", "Draft").put("data", data)
+                .put("totals", JSONObject().put("subtotal", b.subtotal).put("gst", b.gst).put("total", b.total)))
+        }
+        return JobsResult.Success(
+            JSONObject().put("config", JSONObject().put("gst", "unregistered").put("defaultTax", "none"))
+                .put("customers", JSONArray()).put("records", records)
+        )
+    }
+
+    override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> {
+        calls += "updateDraft"
+        val old = invoiceStore[id] ?: return JobsResult.Failure("Invoice not found.")
+        invoiceStore[id] = JSONObject(input.toString()).put("number", old.optString("number")).put("customerId", old.optString("customerId"))
+        return JobsResult.Success(JSONObject().put("id", id).toString())
     }
 
     override suspend fun notificationPreferences(): JobsResult<Map<NotificationCategory, Boolean>> =
@@ -155,10 +187,15 @@ class FakeJobsGateway(initial: List<Job>) : JobsGateway {
     override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> {
         calls += "saveDraft"
         savedDrafts += input
-        return JobsResult.Success("{}")
+        val id = "fixture-invoice-${invoiceStore.size + 1}"
+        invoiceStore[id] = JSONObject(input.toString()).put("number", "TEST-INV-${invoiceStore.size + 1}").put("customerId", "fixture-customer")
+        return JobsResult.Success(JSONObject().put("id", id).toString())
     }
 
     companion object {
+        /** A fixed synthetic Adelaide service date, so on-device runs do not depend on the handset's clock or zone. */
+        const val SERVICE_DATE = "2026-11-24"
+
         fun fixture(state: JobState = JobState.SCHEDULED, id: String = "fixture-1") = Job(
             id = id, title = "TEST FIXTURE - Removal (not a customer)",
             scheduledStart = Instant.parse("2026-11-23T22:30:00Z"), scheduledEnd = Instant.parse("2026-11-24T02:30:00Z"),

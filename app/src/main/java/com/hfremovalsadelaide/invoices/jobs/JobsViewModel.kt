@@ -2,6 +2,12 @@ package com.hfremovalsadelaide.invoices.jobs
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hfremovalsadelaide.invoices.charges.ChargeReview
+import com.hfremovalsadelaide.invoices.charges.ChargeReviewSession
+import com.hfremovalsadelaide.invoices.charges.DraftInvoiceService
+import com.hfremovalsadelaide.invoices.charges.DraftOpen
+import com.hfremovalsadelaide.invoices.charges.DraftSave
+import com.hfremovalsadelaide.invoices.charges.SavePhase
 import com.hfremovalsadelaide.invoices.offline.OfflineOpKind
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import kotlinx.coroutines.CancellationException
@@ -34,16 +40,6 @@ enum class JobStatusFilter(val label: String) {
     CANCELLED("Cancelled")
 }
 
-data class DraftReview(
-    val jobId: String,
-    val warnings: List<String>,
-    val workingMinutes: Int,
-    val customerName: String?,
-    val summary: List<Pair<String, String>>,
-    val input: JSONObject,
-    val newCustomer: JSONObject?
-)
-
 data class JobsUiState(
     val loading: Boolean = false,
     val authRequired: Boolean = false,
@@ -55,7 +51,8 @@ data class JobsUiState(
     val openJobId: String? = null,
     val busy: Boolean = false,
     val signoffJobId: String? = null,
-    val draft: DraftReview? = null,
+    /** The completed job's charges under review before a draft invoice is saved. */
+    val chargeReview: ChargeReviewSession? = null,
     val preferences: Map<NotificationCategory, Boolean> = NotificationCategory.entries.associateWith { true },
     val isFromOfflineCache: Boolean = false,
     val inventory: JobInventoryState? = null,
@@ -102,7 +99,8 @@ class JobsViewModel(
     private val cacheWrite: (String) -> Unit = {},
     private val isNetworkAvailable: () -> Boolean = { true },
     private val scheduleOfflineSync: () -> Unit = {},
-    private val onAuthorizedSnapshot: (JobsSnapshot) -> Unit = {}
+    private val onAuthorizedSnapshot: (JobsSnapshot) -> Unit = {},
+    private val draftInvoices: DraftInvoiceService = DraftInvoiceService(gateway)
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(JobsUiState())
@@ -594,54 +592,53 @@ class JobsViewModel(
     fun openSignoff(jobId: String) = _state.update { it.copy(signoffJobId = jobId) }
     fun dismissSignoff() = _state.update { it.copy(signoffJobId = null) }
 
+    /**
+     * Opens the charge review for a completed job. The server is checked first: a draft already saved for the job
+     * is reopened with its breakdown, and a job that is already invoiced is refused rather than drafted twice.
+     */
     fun requestInvoiceDraft(jobId: String) = guarded {
-        when (val r = gateway.invoiceDraft(jobId)) {
-            is JobsResult.Success -> {
-                val o = r.value
-                val day = o.optJSONObject("input")?.optJSONArray("days")?.optJSONObject(0)
-                val inp = o.optJSONObject("input") ?: JSONObject()
-                val summary = buildList {
-                    add("Service date" to inp.optString("serviceFrom"))
-                    add("Pickup" to inp.optString("pickup").ifBlank { "-" })
-                    add("Delivery" to inp.optString("delivery").ifBlank { "-" })
-                    if (day != null) {
-                        add("Recorded" to "${day.optString("start")} to ${day.optString("finish")}")
-                        add("Break" to "${day.optInt("breakMinutes")} min")
-                        add("Hourly rate" to "$" + day.optString("rate"))
-                        add("Movers" to day.optInt("movers").toString())
-                    }
-                }
-                val warnings = o.optJSONArray("warnings")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
-                _state.update {
-                    it.copy(
-                        draft = DraftReview(
-                            jobId,
-                            warnings,
-                            o.optInt("workingMinutes"),
-                            o.optJSONObject("newCustomer")?.optString("name"),
-                            summary,
-                            inp,
-                            o.optJSONObject("newCustomer")
-                        )
-                    )
-                }
-            }
-            is JobsResult.Failure -> _state.update { it.copy(message = r.message) }
-            JobsResult.AuthRequired -> _state.update { it.copy(authRequired = true) }
+        val reference = _state.value.snapshot?.jobs?.firstOrNull { it.id == jobId }?.reference
+        when (val opened = draftInvoices.open(jobId, reference)) {
+            is DraftOpen.Ready -> _state.update { it.copy(chargeReview = opened.session) }
+            is DraftOpen.Blocked -> say(opened.message)
+            is DraftOpen.Failed -> say(opened.message)
+            DraftOpen.AuthRequired -> _state.update { it.copy(authRequired = true) }
         }
     }
 
-    /** Saves a DRAFT only. Invoices are never issued from here. */
-    fun confirmInvoiceDraft() {
-        val draft = _state.value.draft ?: return
+    /** Applies an edit to the review. Edits are locked while a save is running or its outcome is unknown. */
+    fun editChargeReview(edit: (ChargeReview) -> ChargeReview) = _state.update { s ->
+        val session = s.chargeReview ?: return@update s
+        if (session.phase == SavePhase.SAVING || session.phase == SavePhase.UNKNOWN) return@update s
+        val review = edit(session.review)
+        if (review == session.review) return@update s
+        s.copy(chargeReview = session.copy(review = review, unsavedChanges = true, error = null, notice = null, discrepancy = null))
+    }
+
+    /** Saves a DRAFT only. Invoices are never issued or sent from here, and a retry never creates a second draft. */
+    fun saveChargeReview() {
+        val session = _state.value.chargeReview ?: return
+        if (session.phase == SavePhase.SAVING) return
         guarded {
-            val r = gateway.saveInvoiceDraft(draft.input, draft.newCustomer)
-            if (r is JobsResult.Success) _state.update { it.copy(draft = null) }
-            report(r, "Draft invoice saved. Review and issue it from Invoices.")
+            _state.update { it.copy(chargeReview = session.copy(phase = SavePhase.SAVING, error = null)) }
+            val outcome = draftInvoices.save(session)
+            val next = when (outcome) {
+                is DraftSave.Saved -> outcome.session.copy(error = null, unsavedChanges = false)
+                is DraftSave.Rejected -> outcome.session.copy(error = outcome.message)
+                is DraftSave.NotSaved -> outcome.session.copy(error = outcome.message)
+                is DraftSave.Unknown -> outcome.session.copy(error = outcome.message)
+                is DraftSave.AuthRequired -> outcome.session
+            }
+            _state.update {
+                it.copy(chargeReview = it.chargeReview?.let { next }, authRequired = it.authRequired || outcome is DraftSave.AuthRequired)
+            }
+            if (outcome is DraftSave.Saved) refresh()
         }
     }
 
-    fun dismissDraft() = _state.update { it.copy(draft = null) }
+    fun dismissChargeReview() = _state.update {
+        if (it.chargeReview?.phase == SavePhase.SAVING) it else it.copy(chargeReview = null)
+    }
 
     fun loadPreferences() {
         viewModelScope.launch {

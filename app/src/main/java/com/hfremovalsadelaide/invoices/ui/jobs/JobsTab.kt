@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.hfremovalsadelaide.invoices.data.AllocationRecommendationsRecord
 import com.hfremovalsadelaide.invoices.data.DispatchBoardSnapshot
+import com.hfremovalsadelaide.invoices.data.RateCard
 import com.hfremovalsadelaide.invoices.data.StaffMember
 import com.hfremovalsadelaide.invoices.data.VehicleRecord
 import com.hfremovalsadelaide.invoices.jobs.JobsUiState
@@ -34,6 +35,8 @@ fun JobsTab(
     dispatchBoard: DispatchBoardSnapshot? = null,
     allocationRecs: AllocationRecommendationsRecord? = null,
     onRequestRecommendations: (String) -> Unit = {},
+    rateCards: List<RateCard> = emptyList(),
+    onPreviewInvoicePdf: (invoiceId: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val jobs = state.snapshot?.jobs.orEmpty()
@@ -47,6 +50,17 @@ fun JobsTab(
 
     Box(Modifier.fillMaxSize().then(modifier)) {
         when {
+            state.chargeReview != null && openJob != null -> ChargeReviewScreen(
+                session = state.chargeReview,
+                busy = state.busy,
+                rateCards = rateCards,
+                onEdit = viewModel::editChargeReview,
+                onSave = viewModel::saveChargeReview,
+                onPreviewPdf = onPreviewInvoicePdf,
+                onClose = viewModel::dismissChargeReview,
+                modifier = Modifier.fillMaxSize()
+            )
+
             signoffJob != null && "jobs.signoff" in permissions -> SignOffScreen(
                 job = signoffJob,
                 busy = state.busy,
@@ -66,15 +80,12 @@ fun JobsTab(
                 JobDetailScreen(
                     job = openJob,
                     busy = state.busy,
-                    draft = state.draft,
                     onBack = { viewModel.openJob(null) },
                     onAct = { viewModel.act(openJob.id, it) },
                     onCorrect = { field, at, reason -> viewModel.correct(openJob.id, field, at, reason) },
                     onOpenSignoff = { viewModel.openSignoff(openJob.id) },
                     onDownloadCompletionPdf = { includePhotos -> onDownloadCompletionPdf(openJob.id, includePhotos) },
                     onCreateInvoice = { viewModel.requestInvoiceDraft(openJob.id) },
-                    onConfirmDraft = viewModel::confirmInvoiceDraft,
-                    onDismissDraft = viewModel::dismissDraft,
                     canDispatch = canDispatch,
                     permissions = permissions,
                     onOpenAssign = { showAssignDialog = true },

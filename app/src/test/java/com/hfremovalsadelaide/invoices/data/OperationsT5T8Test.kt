@@ -116,15 +116,12 @@ class OperationsT5T8Test {
                 JobDetailScreen(
                     job = job,
                     busy = false,
-                    draft = null,
                     onBack = {},
                     onAct = {},
                     onCorrect = { _, _, _ -> },
                     onOpenSignoff = {},
                     onDownloadCompletionPdf = {},
                     onCreateInvoice = {},
-                    onConfirmDraft = {},
-                    onDismissDraft = {},
                     permissions = setOf("jobs.read", "jobs.assign"),
                     canDispatch = true,
                     currentStaffId = "dispatcher-1"
@@ -177,15 +174,12 @@ class OperationsT5T8Test {
                 JobDetailScreen(
                     job = job,
                     busy = false,
-                    draft = null,
                     onBack = {},
                     onAct = {},
                     onCorrect = { _, _, _ -> },
                     onOpenSignoff = {},
                     onDownloadCompletionPdf = {},
                     onCreateInvoice = {},
-                    onConfirmDraft = {},
-                    onDismissDraft = {},
                     permissions = setOf("jobs.read"),
                     canDispatch = false,
                     currentStaffId = "sub-1"

@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.jobs.BookingCancel
-import com.hfremovalsadelaide.invoices.jobs.DraftReview
 import com.hfremovalsadelaide.invoices.jobs.Job
 import com.hfremovalsadelaide.invoices.jobs.LifecycleStatus
 import com.hfremovalsadelaide.invoices.jobs.JobFormat
@@ -75,15 +74,12 @@ import java.util.TimerTask
 fun JobDetailScreen(
     job: Job,
     busy: Boolean,
-    draft: DraftReview?,
     onBack: () -> Unit,
     onAct: (String) -> Unit,
     onCorrect: (field: String, atIso: String, reason: String) -> Unit,
     onOpenSignoff: () -> Unit,
     onDownloadCompletionPdf: (includePhotos: Boolean) -> Unit,
     onCreateInvoice: () -> Unit,
-    onConfirmDraft: () -> Unit,
-    onDismissDraft: () -> Unit,
     permissions: Set<String>,
     canDispatch: Boolean = false,
     onOpenAssign: () -> Unit = {},
@@ -409,7 +405,6 @@ fun JobDetailScreen(
             onConfirm = { reason -> cancellingBooking = false; onCancelBooking(reason) }
         )
     }
-    draft?.let { InvoiceDraftDialog(it, busy, onConfirmDraft, onDismissDraft) }
 }
 
 /** A reason is required; the calendar event is not changed (calendar access is read-only). */
@@ -663,7 +658,7 @@ private fun ActionArea(
                     }
                 }
                 if ("invoice.draft" in permissions && "invoices.manage" in permissions) {
-                    OutlinedButton(onClick = onInvoice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("job_create_invoice")) { Text("Create Invoice From Job") }
+                    OutlinedButton(onClick = onInvoice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("job_create_invoice")) { Text("Review charges & draft invoice") }
                 }
             }
         }
@@ -796,25 +791,6 @@ private fun CorrectionDialog(job: Job, onDismiss: () -> Unit, onSubmit: (String,
             }
         },
         confirmButton = { Button(onClick = { onSubmit(field, parsed!!.toString(), reason) }, enabled = parsed != null && reason.isNotBlank()) { Text("Save correction") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
-@Composable
-private fun InvoiceDraftDialog(draft: DraftReview, busy: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Review draft invoice") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Customer: ${draft.customerName ?: "Not provided. Add one before issuing."}", fontWeight = FontWeight.SemiBold)
-                Text("Working time recorded: ${JobFormat.duration(draft.workingMinutes)}")
-                draft.summary.forEach { (k, v) -> Text("$k: $v", style = MaterialTheme.typography.bodyMedium) }
-                draft.warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                Text("This saves a draft only. Nothing is issued or sent, and customer sign-off does not approve any extra charges.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = { Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.testTag("draft_confirm")) { Text("Save as draft") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

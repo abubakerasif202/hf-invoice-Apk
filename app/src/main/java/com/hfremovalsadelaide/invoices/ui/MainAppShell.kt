@@ -391,6 +391,11 @@ fun MainAppShell(
     }
 
     val jobsReady = jobsState.snapshot != null && !jobsState.authRequired
+    // Rate cards let a crew change in the charge review pick the approved rate for the new crew size.
+    LaunchedEffect(jobsState.chargeReview != null) {
+        if (jobsState.chargeReview != null && invoicesState.rateCards.isEmpty()) invoiceVm.loadRateCards()
+    }
+
     LaunchedEffect(jobsState.authRequired) {
         if (jobsState.authRequired) platformViewModel.refreshSession()
     }
@@ -757,6 +762,14 @@ fun MainAppShell(
                                         dispatchBoard = platformState.dispatchBoard,
                                         allocationRecs = platformState.allocationRecs,
                                         onRequestRecommendations = platformViewModel::loadAllocationRecommendations,
+                                        rateCards = invoicesState.rateCards,
+                                        onPreviewInvoicePdf = { invoiceId ->
+                                            requestDocumentDownload(
+                                                url = "${TrustedOriginPolicy.PRODUCTION_URL}/api/pdf/$invoiceId",
+                                                mimeType = "application/pdf",
+                                                openPrintImmediately = false
+                                            )
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
 
