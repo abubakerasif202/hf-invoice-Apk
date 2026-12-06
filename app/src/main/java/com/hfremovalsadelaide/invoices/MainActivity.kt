@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
         )
 
         runCatching { removeLegacyDocumentNotifications(this) }
-        runCatching { JobsBackground.start(this) }
+        if (BuildConfig.BUILD_TYPE != "qa") runCatching { JobsBackground.start(this) }
         pendingJobId.value = intent?.getStringExtra(JobNotifier.EXTRA_JOB_ID)
 
         val settings = AppSettings.get(this)
@@ -79,12 +79,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        runCatching { CookieManager.getInstance().flush() }
+        if (BuildConfig.BUILD_TYPE != "qa") runCatching { CookieManager.getInstance().flush() }
         super.onPause()
     }
 
     override fun onStop() {
-        runCatching { CookieManager.getInstance().flush() }
+        if (BuildConfig.BUILD_TYPE != "qa") runCatching { CookieManager.getInstance().flush() }
         super.onStop()
     }
 }

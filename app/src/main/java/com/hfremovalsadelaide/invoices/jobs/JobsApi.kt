@@ -481,6 +481,7 @@ object JobsApi : JobsGateway {
 
     private suspend fun <T> call(method: String, path: String, body: JSONObject?, parse: (String) -> JobsResult<T>): JobsResult<T> =
         withContext(Dispatchers.IO) {
+            if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") return@withContext JobsResult.AuthRequired
             val endpoint = BASE + path
             if (!TrustedOriginPolicy.isTrustedOrigin(endpoint)) return@withContext JobsResult.Failure("Untrusted endpoint.")
             var connection: HttpsURLConnection? = null

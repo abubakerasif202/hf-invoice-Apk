@@ -3,6 +3,7 @@ package com.hfremovalsadelaide.invoices.jobs
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -84,13 +85,17 @@ abstract class JobsFlowBase {
         rule.onNodeWithTag("job_pause_resume").performScrollTo().performClick()
     }
 
-    private fun openFixture(fake: FakeJobsGateway) {
-        launch(fake)
+    private fun openFixture(fake: FakeJobsGateway): JobsViewModel {
+        val vm = launch(fake)
+        // The agenda hides old bookings unless its selected date is moved back.
+        vm.selectDate(JobFormat.datesCovered(FakeJobsGateway.fixture()).first())
+        rule.waitUntil(5_000) { vm.state.value.snapshot != null }
         waitForTag("jobs_list")
         // The list is lazy: scroll to the booking the way a user would before tapping it.
         rule.onNodeWithTag("jobs_list").performScrollToNode(hasTestTag("job_card_fixture-1"))
         rule.onNodeWithTag("job_card_fixture-1").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Scheduled (from calendar)").fetchSemanticsNodes().isNotEmpty() }
+        return vm
     }
 
     @Test
@@ -205,7 +210,7 @@ abstract class JobsFlowBase {
     fun completedJobCanRequestPdfAndOnlyASavedDraftInvoice() {
         val photo = JobPhotoMeta("synthetic", "after", null, "Fixture photo", "image/png", "2026-11-24T01:00:00Z")
         val fake = FakeJobsGateway(listOf(FakeJobsGateway.fixture(JobState.IN_PROGRESS).copy(photos = listOf(photo))))
-        openFixture(fake)
+        val vm = openFixture(fake)
         finishJob()
         waitForTag("signoff_later")
         rule.onNodeWithTag("signoff_later").performScrollTo().performClick()
@@ -234,7 +239,8 @@ abstract class JobsFlowBase {
 
         rule.onNodeWithTag("charge_save").performClick()
         rule.waitUntil(5_000) { fake.savedDrafts.size == 1 }
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("charge_server_total").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { vm.state.value.chargeReview?.savedInvoice?.totals != null }
+        reviewItem("charge_server_total").assertIsDisplayed()
         assertEquals(2, fake.savedDrafts.single().getJSONArray("days").length())
         assertFalse(fake.calls.any { it.contains("issue") })
     }

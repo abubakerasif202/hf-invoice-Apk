@@ -219,7 +219,7 @@ class PlatformViewModel(
     init {
         viewModelScope.launch {
             syncQueue.operations.collect { ops ->
-                _state.update { it.copy(queuedOps = ops) }
+                _state.update { if (it.demoMode) it else it.copy(queuedOps = ops) }
             }
         }
         refreshSession()
@@ -234,6 +234,7 @@ class PlatformViewModel(
     }
 
     fun openSignInSheet() {
+        if (_state.value.demoMode) return
         _state.update { it.copy(showSignInSheet = true, authError = null) }
     }
 
@@ -298,6 +299,7 @@ class PlatformViewModel(
     }
 
     fun loginAdmin(password: String, onAuthenticated: () -> Unit = {}) {
+        if (_state.value.demoMode) return
         if (password.isBlank()) {
             _state.update { it.copy(authError = "Enter your administrator password.") }
             return
@@ -327,6 +329,7 @@ class PlatformViewModel(
     }
 
     fun loginStaff(email: String, password: String, onAuthenticated: () -> Unit = {}) {
+        if (_state.value.demoMode) return
         if (email.isBlank() || password.isBlank()) {
             _state.update { it.copy(authError = "Enter your email and password.") }
             return
@@ -356,6 +359,7 @@ class PlatformViewModel(
     }
 
     fun acceptInvite(token: String, password: String, onAuthenticated: () -> Unit = {}) {
+        if (_state.value.demoMode) return
         if (token.isBlank() || password.length < 10) {
             _state.update { it.copy(authError = "Enter the invitation token and a password of at least 10 characters.") }
             return
@@ -384,6 +388,7 @@ class PlatformViewModel(
     }
 
     fun resetPassword(token: String, newPassword: String) {
+        if (_state.value.demoMode) return
         if (token.isBlank() || newPassword.length < 10) {
             _state.update { it.copy(authError = "Enter the reset token and a password of at least 10 characters.") }
             return
@@ -401,7 +406,7 @@ class PlatformViewModel(
     }
 
     fun enterDemoMode(onEntered: () -> Unit = {}) {
-        if (!com.hfremovalsadelaide.invoices.data.PreviewDemoRepository.isAvailable) return
+        if (!com.hfremovalsadelaide.invoices.data.PreviewDemoRepository.isAvailable || _state.value.user != null || _state.value.authBusy) return
         sessionRefresh?.cancel()
         accountJob.cancelChildren()
         val demo = com.hfremovalsadelaide.invoices.data.PreviewDemoRepository
@@ -1609,6 +1614,7 @@ class PlatformViewModel(
     }
 
     fun revokePortalLink(tokenId: String) = accountScope.launch {
+        if (_state.value.demoMode) return@launch
         when (val res = OperationsRepository.revokePortalLink(tokenId)) {
             is ApiResult.Success -> {
                 _state.update { it.copy(feedbackMessage = "Customer portal link revoked") }
@@ -1619,6 +1625,7 @@ class PlatformViewModel(
     }
 
     fun flushOfflineQueue(onApplied: () -> Unit = {}) {
+        if (_state.value.demoMode) return
         accountScope.launch {
             _state.update { it.copy(syncBusy = true) }
             when (val res = syncQueue.flush()) {
@@ -1645,6 +1652,7 @@ class PlatformViewModel(
     }
 
     fun dismissQueuedOp(idempotencyKey: String) {
+        if (_state.value.demoMode) return
         syncQueue.dismiss(idempotencyKey)
     }
 

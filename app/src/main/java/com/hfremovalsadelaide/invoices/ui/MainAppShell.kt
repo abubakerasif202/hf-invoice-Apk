@@ -227,7 +227,7 @@ fun MainAppShell(
                         }
                     },
                     onPreferences = { if (!demoActiveRef.get()) JobsBackground.saveEnabled(appContext, it) },
-                    syncQueue = syncQueue,
+                    syncQueue = syncQueue.takeUnless { PreviewDemoRepository.isAvailable },
                     cacheRead = {
                         if (demoActiveRef.get()) null else AuthRepository.readCachedUser(encryptedStore)?.id?.let {
                             encryptedStore.readText(AuthRepository.snapshotKey(it))
@@ -265,7 +265,7 @@ fun MainAppShell(
                     authRepository = authRepository,
                     syncQueue = syncQueue,
                     scheduleBackgroundSync = { OfflineSyncQueue.scheduleSync(appContext) },
-                    quoteDraftStore = QuoteDraftStore(encryptedStore)
+                    quoteDraftStore = if (PreviewDemoRepository.isAvailable) null else QuoteDraftStore(encryptedStore)
                 )
             }
         }
@@ -332,6 +332,7 @@ fun MainAppShell(
     }
     LaunchedEffect(workspaceViewModel) {
         workspaceViewModel.events.collect { event ->
+            if (demoActiveRef.get()) return@collect
             when (event) {
                 is WorkspaceEvent.ShowMessage -> showDocumentMessage(event.messageResId)
                 is WorkspaceEvent.PrintDocument -> printDocument(event.document)
@@ -447,8 +448,13 @@ fun MainAppShell(
         }
     }
 
-    val triggerEnterDemo: (() -> Unit)? = if (PreviewDemoRepository.isAvailable) {
+    val triggerEnterDemo: (() -> Unit)? = if (PreviewDemoRepository.isAvailable && platformState.user == null && !platformState.authBusy) {
         {
+            jobsViewModel.resetAccountState()
+            invoiceVm.resetAccountState()
+            workspaceViewModel.cancelDownload()
+            workspaceViewModel.dismissActiveDocument()
+            workspaceViewModel.dismissSavedDocumentsSheet()
             demoActiveRef.set(true)
             bypassToWebAuth = false
             showCreateInvoice = false
@@ -501,7 +507,7 @@ fun MainAppShell(
             },
             onResetPassword = { tok, pwd -> platformViewModel.resetPassword(tok, pwd) },
             onUseLegacyWebLogin = {
-                bypassToWebAuth = true
+                bypassToWebAuth = !PreviewDemoRepository.isAvailable
                 currentDestination = AppDestination.MORE
                 activeMoreSection = MoreSection.WORKSPACE
             }
@@ -880,7 +886,7 @@ fun MainAppShell(
                                             )
                                         },
                                         workspaceContent = {
-                                            WorkspaceScreen(
+                                            if (!PreviewDemoRepository.isAvailable) WorkspaceScreen(
                                                 viewModel = workspaceViewModel,
                                                 isActiveTab = true,
                                                 externalReloadSignal = webReloadSignal,
@@ -907,7 +913,7 @@ fun MainAppShell(
 
     }
 
-    WorkspaceDocumentSheets(
+    if (!platformState.demoMode) WorkspaceDocumentSheets(
         state = workspaceState,
         onDismissActive = workspaceViewModel::dismissActiveDocument,
         onDismissSaved = workspaceViewModel::dismissSavedDocumentsSheet,
@@ -960,7 +966,7 @@ fun MainAppShell(
             onResetPassword = { tok, pwd -> platformViewModel.resetPassword(tok, pwd) },
             onUseLegacyWebLogin = {
                 platformViewModel.dismissSignInSheet()
-                bypassToWebAuth = true
+                bypassToWebAuth = !PreviewDemoRepository.isAvailable
                 currentDestination = AppDestination.MORE
                 activeMoreSection = MoreSection.WORKSPACE
             },
