@@ -17,6 +17,7 @@ class FakeHttpConnection(
 ) : HttpURLConnection(url) {
 
     private val responseHeaders = headers.mapKeys { it.key.lowercase() }
+    @Volatile
     var disconnected = false
         private set
 
