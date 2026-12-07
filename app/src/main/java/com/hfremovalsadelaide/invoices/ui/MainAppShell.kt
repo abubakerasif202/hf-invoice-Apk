@@ -241,7 +241,19 @@ fun MainAppShell(
                         }
                     },
                     isNetworkAvailable = { demoActiveRef.get() || networkMonitor.refreshNow() },
-                    scheduleOfflineSync = { if (!demoActiveRef.get()) OfflineSyncQueue.scheduleSync(appContext) }
+                    scheduleOfflineSync = { if (!demoActiveRef.get()) OfflineSyncQueue.scheduleSync(appContext) },
+                    previewCacheRead = { jobId ->
+                        if (demoActiveRef.get()) null else AuthRepository.readCachedUser(encryptedStore)?.id?.let {
+                            encryptedStore.readText("completion_preview_${it}_$jobId")
+                        }
+                    },
+                    previewCacheWrite = { jobId, raw ->
+                        if (!demoActiveRef.get()) {
+                            AuthRepository.readCachedUser(encryptedStore)?.id?.let {
+                                encryptedStore.writeText("completion_preview_${it}_$jobId", raw)
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -518,55 +530,20 @@ fun MainAppShell(
     key(platformState.user?.id, platformState.user?.role, platformState.user?.permissions) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 600.dp
+            val handoverLocked = jobsState.customerHandoverLocked
 
             AdaptiveShellFrame(
-                useRail = useNavigationRail,
+                useRail = useNavigationRail && !handoverLocked,
                 rail = {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.fillMaxHeight().statusBarsPadding().testTag("adaptive_navigation_rail")
-                    ) {
-                        visibleTabs.forEach { destination ->
-                            val selected = currentDestination == destination && !showCreateInvoice && !showQuickInvoice
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    showCreateInvoice = false
-                                    showQuickInvoice = false
-                                    if (currentDestination == AppDestination.MORE && activeMoreSection == MoreSection.WORKSPACE && destination != AppDestination.MORE) {
-                                        platformViewModel.refreshSession()
-                                    }
-                                    currentDestination = destination
-                                },
-                                icon = { Icon(if (selected) destination.selectedIcon else destination.unselectedIcon, contentDescription = null) },
-                                label = { NavLabel(stringResource(id = destination.labelResId)) },
-                                alwaysShowLabel = true,
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                modifier = Modifier.testTag(destination.testTag)
-                            )
-                        }
-                    }
-                },
-                bottomBar = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(GoldAccent.copy(alpha = 0.28f)))
-                        NavigationBar(
+                    if (!handoverLocked) {
+                        NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.primary,
-                            tonalElevation = 0.dp,
-                            windowInsets = WindowInsets.navigationBars,
-                            modifier = Modifier.testTag("adaptive_navigation_bar")
+                            modifier = Modifier.fillMaxHeight().statusBarsPadding().testTag("adaptive_navigation_rail")
                         ) {
                             visibleTabs.forEach { destination ->
                                 val selected = currentDestination == destination && !showCreateInvoice && !showQuickInvoice
-                                NavigationBarItem(
+                                NavigationRailItem(
                                     selected = selected,
                                     onClick = {
                                         showCreateInvoice = false
@@ -579,7 +556,7 @@ fun MainAppShell(
                                     icon = { Icon(if (selected) destination.selectedIcon else destination.unselectedIcon, contentDescription = null) },
                                     label = { NavLabel(stringResource(id = destination.labelResId)) },
                                     alwaysShowLabel = true,
-                                    colors = NavigationBarItemDefaults.colors(
+                                    colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer,
@@ -588,6 +565,46 @@ fun MainAppShell(
                                     ),
                                     modifier = Modifier.testTag(destination.testTag)
                                 )
+                            }
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (!handoverLocked) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(GoldAccent.copy(alpha = 0.28f)))
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                tonalElevation = 0.dp,
+                                windowInsets = WindowInsets.navigationBars,
+                                modifier = Modifier.testTag("adaptive_navigation_bar")
+                            ) {
+                                visibleTabs.forEach { destination ->
+                                    val selected = currentDestination == destination && !showCreateInvoice && !showQuickInvoice
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            showCreateInvoice = false
+                                            showQuickInvoice = false
+                                            if (currentDestination == AppDestination.MORE && activeMoreSection == MoreSection.WORKSPACE && destination != AppDestination.MORE) {
+                                                platformViewModel.refreshSession()
+                                            }
+                                            currentDestination = destination
+                                        },
+                                        icon = { Icon(if (selected) destination.selectedIcon else destination.unselectedIcon, contentDescription = null) },
+                                        label = { NavLabel(stringResource(id = destination.labelResId)) },
+                                        alwaysShowLabel = true,
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        modifier = Modifier.testTag(destination.testTag)
+                                    )
+                                }
                             }
                         }
                     }
@@ -762,6 +779,7 @@ fun MainAppShell(
                                         },
                                         permissions = platformState.user?.permissions.orEmpty(),
                                         currentStaffId = platformState.user?.id,
+                                        currentStaffName = platformState.user?.name.orEmpty(),
                                         canDispatch = RoleUiPolicy.canDispatch(platformState.user),
                                         availableStaff = platformState.staff,
                                         availableVehicles = platformState.fleet?.vehicles.orEmpty(),
@@ -776,6 +794,34 @@ fun MainAppShell(
                                                 openPrintImmediately = false
                                             )
                                         },
+                                        onVerifyStaffUnlock = { password ->
+                                            val user = platformState.user
+                                            when {
+                                                platformState.demoMode -> null
+                                                user == null -> "Sign in required."
+                                                !networkMonitor.refreshNow() -> {
+                                                    if (authRepository.verifyLocalUnlockPassword(user.id, password)) null
+                                                    else "Offline unlock requires your verified staff password."
+                                                }
+                                                user.isLegacyAdmin || user.email.isBlank() -> {
+                                                    when (val res = authRepository.loginAdmin(password)) {
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.Success -> null
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.ServerError -> res.message
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.Forbidden -> res.message
+                                                        else -> "Staff authentication failed. Check password and try again."
+                                                    }
+                                                }
+                                                else -> {
+                                                    when (val res = authRepository.loginStaff(user.email, password)) {
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.Success -> null
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.ServerError -> res.message
+                                                        is com.hfremovalsadelaide.invoices.network.ApiResult.Forbidden -> res.message
+                                                        else -> "Staff authentication failed. Check password and try again."
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        requireStaffPasswordOnUnlock = !platformState.demoMode,
                                         modifier = Modifier.fillMaxSize()
                                     )
 

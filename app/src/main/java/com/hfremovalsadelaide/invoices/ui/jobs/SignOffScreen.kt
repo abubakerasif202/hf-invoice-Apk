@@ -238,3 +238,181 @@ fun SignOffScreen(
         }
     }
 }
+
+private val handoverChecks = listOf(
+    "furniture" to "Furniture delivered",
+    "boxes" to "Boxes and belongings delivered",
+    "placement" to "Agreed furniture placement",
+    "assembly" to "Agreed assembly",
+    "truck" to "Truck checked for remaining belongings",
+    "property" to "Property checked",
+    "priorDamage" to "Existing damage reports reviewed",
+    "missingItems" to "Missing belongings identified",
+    "concerns" to "Customer concerns discussed"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CompletionWitnessScreen(
+    job: Job,
+    preview: org.json.JSONObject?,
+    busy: Boolean,
+    message: String?,
+    onPreview: (org.json.JSONObject) -> Unit,
+    onSubmit: (org.json.JSONObject, String) -> Unit,
+    onException: (org.json.JSONObject) -> Unit,
+    onEdit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    var checks by remember(job.id) { mutableStateOf(emptyMap<String, String>()) }
+    var outcome by remember(job.id) { mutableStateOf("") }
+    var payment by remember(job.id) { mutableStateOf("") }
+    var incident by remember(job.id) { mutableStateOf("") }
+    var exceptionMode by remember(job.id) { mutableStateOf(false) }
+    var category by remember(job.id) { mutableStateOf("") }
+    var witness by remember(job.id) { mutableStateOf("") }
+    var reason by remember(job.id) { mutableStateOf("") }
+
+    fun review() = org.json.JSONObject()
+        .put("inspection", org.json.JSONObject(checks))
+        .put("outcome", outcome)
+        .put("payment", payment)
+        .put("incident", incident)
+
+    val outstanding = buildList {
+        addAll(handoverChecks.filter { it.first !in checks }.map { it.second })
+        if (outcome.isEmpty()) add("Inspection outcome")
+        if (payment.isEmpty()) add("Payment declaration")
+        if (outcome == "damage_reported" && incident.isBlank()) add("Incident details")
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Customer completion", style = MaterialTheme.typography.headlineSmall)
+        Text(job.reference ?: job.title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            when {
+                exceptionMode -> "Management exception"
+                preview != null -> "Step 2 of 3 · Review charges and sign as witness"
+                else -> "Step 1 of 3 · Inspection and payment declaration"
+            },
+            style = MaterialTheme.typography.titleSmall
+        )
+        if (!message.isNullOrBlank()) Text(message)
+        if (exceptionMode) {
+            CompletionChoices(category, listOf(
+                "refused" to "Customer refused", "unavailable" to "Unavailable",
+                "unable" to "Unable to sign", "disputed" to "Services or charges disputed"
+            )) { category = it }
+            OutlinedTextField(witness, { witness = it.take(160) }, label = { Text("Staff witness") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(reason, { reason = it.take(3000) }, label = { Text("Detailed reason") }, modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = { onException(org.json.JSONObject().put("category", category).put("witness", witness).put("reason", reason)) },
+                enabled = !busy && category.isNotEmpty() && witness.isNotBlank() && reason.trim().length >= 10,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            ) { Text("Send for management approval") }
+            TextButton(onClick = { exceptionMode = false }) { Text("Back to inspection") }
+        } else if (preview == null) {
+            Text("Offer the customer time to inspect belongings and property.")
+            handoverChecks.forEach { (key, label) ->
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                CompletionChoices(checks[key].orEmpty(), listOf(
+                    "checked" to "Checked", "not_applicable" to "Not applicable", "not_inspected" to "Not inspected"
+                )) { checks = checks + (key to it) }
+            }
+            Text("Inspection outcome", style = MaterialTheme.typography.titleMedium)
+            CompletionChoices(outcome, listOf(
+                "clear" to "No visible concerns reported", "damage_reported" to "Damage or missing belongings",
+                "some_not_inspected" to "Some items were not inspected"
+            )) { outcome = it }
+            OutlinedTextField(incident, { incident = it.take(4000) },
+                label = { Text("Reported damage, missing belongings or concerns") }, modifier = Modifier.fillMaxWidth())
+            Text("Payment declaration", style = MaterialTheme.typography.titleMedium)
+            CompletionChoices(payment, listOf(
+                "ledger_reviewed" to "Verified payments reviewed", "outstanding" to "Outstanding balance",
+                "pending" to "Pending verification", "commercial_account" to "Commercial account"
+            )) { payment = it }
+            if (outstanding.isNotEmpty()) Text("Still required: " + outstanding.joinToString(", "))
+            Button(onClick = { onPreview(review()) }, enabled = !busy && outstanding.isEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Review itemised charges") }
+            OutlinedButton(onClick = { exceptionMode = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Request management exception")
+            }
+        } else {
+            val money = preview.optJSONObject("snapshot")?.optJSONObject("financial")
+            val lines = money?.optJSONArray("rows")
+            if (lines != null) repeat(lines.length()) { i ->
+                val line = lines.getJSONObject(i)
+                Text(line.optString("description") + " · AUD " + line.optString("value"))
+            }
+            if (money != null) {
+                Text("GST · AUD " + money.optString("gst"))
+                Text("Total · AUD " + money.optString("total"))
+                Text("Received · AUD " + money.optString("paid"))
+                Text("Outstanding · AUD " + money.optString("balance"), fontWeight = FontWeight.Bold)
+            }
+            CompletionWitnessPad(busy = busy, onSubmit = { onSubmit(review(), it) })
+            Text("Step 3 of 3 · The customer reviews and signs through their secure job link.")
+            TextButton(onClick = onEdit, enabled = !busy) { Text("Back to inspection") }
+        }
+        TextButton(onClick = onDismiss, enabled = !busy) { Text("Close completion form") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompletionChoices(selected: String, choices: List<Pair<String, String>>, setSelected: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { (key, label) ->
+            FilterChip(selected = key == selected, onClick = { setSelected(key) },
+                label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+private fun CompletionWitnessPad(busy: Boolean, onSubmit: (String) -> Unit) {
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var strokes by remember { mutableStateOf(emptyList<List<Pair<Float, Float>>>()) }
+    var current by remember { mutableStateOf(emptyList<Pair<Float, Float>>()) }
+    Text("Staff witness signature", style = MaterialTheme.typography.titleMedium)
+    Canvas(
+        Modifier.fillMaxWidth().height(148.dp).background(Color.White)
+            .border(1.dp, MaterialTheme.colorScheme.outline)
+            .onSizeChanged { box = it }
+            .semantics { contentDescription = "Staff witness signature pad" }
+            .pointerInput(busy) {
+                if (!busy) detectDragGestures(
+                    onDragStart = { current = listOf(it.x to it.y) },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        current = current + (change.position.x to change.position.y)
+                    },
+                    onDragEnd = {
+                        if (current.size >= 2) strokes = strokes + listOf(current)
+                        current = emptyList()
+                    },
+                    onDragCancel = { current = emptyList() }
+                )
+            }
+    ) {
+        (strokes + listOf(current)).filter { it.size >= 2 }.forEach { stroke ->
+            val path = Path().apply {
+                moveTo(stroke.first().first, stroke.first().second)
+                stroke.drop(1).forEach { lineTo(it.first, it.second) }
+            }
+            drawPath(path, Color.Black, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+        }
+    }
+    TextButton(onClick = { strokes = emptyList(); current = emptyList() }, enabled = !busy) { Text("Clear signature") }
+    val hasInk = SignatureRenderer.hasInk(strokes)
+    if (!hasInk) Text("Still required: staff witness signature.")
+    Button(
+        onClick = { onSubmit(SignatureRenderer.toPngBase64(strokes, box.width.toFloat(), box.height.toFloat())) },
+        enabled = !busy && hasInk && box.width > 0 && box.height > 0,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+    ) { Text("Present for customer signature") }
+}

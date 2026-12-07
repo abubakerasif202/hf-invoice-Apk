@@ -92,6 +92,7 @@ fun JobDetailScreen(
     onCancelBooking: (reason: String) -> Unit = {},
     onDownloadJobSheetPdf: () -> Unit = {},
     currentStaffId: String? = null,
+    pendingCompletionSync: Boolean = false,
     onRespondAssignment: (decision: String, note: String) -> Unit = { _, _ -> },
     onApproveAssignment: (staffId: String?, assignee: String, decision: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
@@ -156,6 +157,9 @@ fun JobDetailScreen(
             }
             if (job.bookingStatus != com.hfremovalsadelaide.invoices.jobs.BookingStatus.CONFIRMED) {
                 Banner("Booking details are not marked confirmed. Check with the customer before relying on them.", false)
+            }
+            if (pendingCompletionSync) {
+                Banner("Pending Synchronisation: signed customer handover is encrypted on this device and awaiting server verification.", false)
             }
             if (job.missingInfo.isNotEmpty()) {
                 Banner("Missing dispatch details: ${job.missingInfo.joinToString()}", false)
@@ -363,7 +367,7 @@ fun JobDetailScreen(
             text = { Text("The finish time is recorded now. The scheduled times are not changed.") },
             confirmButton = {
                 Button(
-                    onClick = { confirmFinish = false; onAct("finish") },
+                    onClick = { confirmFinish = false; onAct(if (job.mandatoryCompletion) "service_finish" else "finish") },
                     modifier = Modifier.testTag("job_finish_confirm"),
                     colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                 ) { Text("Finish Job") }
@@ -629,6 +633,22 @@ private fun ActionArea(
                     colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ForestCanopy)
                 ) {
                     Text("Finish Job", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+            job.state == JobState.AWAITING_COMPLETION || job.state == JobState.COMPLETION_EXCEPTION -> {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Text(
+                        if (job.state == JobState.COMPLETION_EXCEPTION) "Awaiting management approval."
+                        else "Working time is recorded. Customer acceptance is still required in the secure completion form.",
+                        Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                if (job.state == JobState.AWAITING_COMPLETION && "jobs.signoff" in permissions) {
+                    Button(onClick = onOpenSignoff, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Prepare customer completion")
+                    }
                 }
             }
             job.state == JobState.COMPLETED -> {

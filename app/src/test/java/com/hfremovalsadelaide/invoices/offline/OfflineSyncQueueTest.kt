@@ -47,8 +47,19 @@ class OfflineSyncQueueTest {
     @Test
     fun `offline queue only supports field operations and never financial issuance`() {
         val names = OfflineOpKind.entries.map { it.serverKind }.toSet()
-        // stop_event records arriving at or leaving a pickup or delivery stop: a field operation, never financial.
-        assertEquals(setOf("job_time_action", "condition_report", "inventory_scan", "job_photo", "stop_event"), names)
+        // Field & completion handover operations are allowed offline; invoice issuance and payment posting are strictly excluded.
+        assertEquals(
+            setOf(
+                "job_time_action",
+                "condition_report",
+                "inventory_scan",
+                "job_photo",
+                "stop_event",
+                "completion_witness",
+                "completion_handover"
+            ),
+            names
+        )
     }
 
     @Test
