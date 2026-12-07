@@ -371,6 +371,11 @@ fun MainAppShell(
             AppDestination.DASHBOARD -> {
                 jobsViewModel.load()
                 if (user.can("reports.read")) platformViewModel.loadAnalytics()
+                if (user.can("invoices.read") && invoicesState.loadState !is InvoicesLoadState.Loaded) {
+                    invoiceVm.loadInvoices(isPullRefresh = false)
+                }
+                if (user.can("crm.read")) platformViewModel.loadEnquiries()
+                if (user.can("fleet.read")) platformViewModel.loadFleet()
                 platformViewModel.loadNotifications()
             }
             AppDestination.JOBS -> {
@@ -720,6 +725,26 @@ fun MainAppShell(
                                             currentDestination = AppDestination.CUSTOMERS
                                         },
                                         onSyncBookings = { jobsViewModel.syncCalendar() },
+                                        onNavigateEnquiries = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.ENQUIRIES
+                                        },
+                                        onNavigateFleet = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.FLEET
+                                        },
+                                        onNavigateStaff = {
+                                            currentDestination = AppDestination.MORE
+                                            activeMoreSection = MoreSection.STAFF
+                                        },
+                                        onNavigateInvoices = {
+                                            currentDestination = AppDestination.INVOICES
+                                        },
+                                        invoices = invoicesState.allInvoices,
+                                        onNavigateInvoicesWithStatus = { status ->
+                                            invoiceVm.onStatusFilterSelected(status)
+                                            currentDestination = AppDestination.INVOICES
+                                        },
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -796,6 +821,18 @@ fun MainAppShell(
                                             showCreateInvoice = false
                                             showQuickInvoice = true
                                         },
+                                        onOpenReconciliation = if (platformState.user?.can("invoices.read") == true) {
+                                            {
+                                                currentDestination = AppDestination.MORE
+                                                activeMoreSection = MoreSection.RECONCILIATION
+                                            }
+                                        } else null,
+                                        onOpenReports = if (platformState.user?.can("reports.read") == true) {
+                                            {
+                                                currentDestination = AppDestination.MORE
+                                                activeMoreSection = MoreSection.ANALYTICS
+                                            }
+                                        } else null,
                                         canWriteInvoices = RoleUiPolicy.canWriteInvoices(platformState.user),
                                         modifier = Modifier.fillMaxSize()
                                     )

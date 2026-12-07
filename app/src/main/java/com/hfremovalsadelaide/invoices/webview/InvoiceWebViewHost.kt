@@ -111,6 +111,7 @@ object InvoiceWebViewFactory {
     private fun configureSettings(settings: WebSettings) {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
         settings.databaseEnabled = false
         settings.allowFileAccess = false
         settings.allowContentAccess = false

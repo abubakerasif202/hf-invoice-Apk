@@ -101,6 +101,7 @@ fun DocumentReadySheet(
     onPrint: (DownloadedDocument) -> Unit,
     onDismiss: () -> Unit
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -315,6 +316,7 @@ fun SavedDocumentsSheet(
     onPrint: (DownloadedDocument) -> Unit,
     onDismiss: () -> Unit
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(

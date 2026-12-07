@@ -46,8 +46,12 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -108,6 +112,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.MutedSage
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
 import com.hfremovalsadelaide.invoices.ui.theme.SageOutline
 import com.hfremovalsadelaide.invoices.ui.theme.SageSurface
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,6 +138,8 @@ fun InvoiceListScreen(
     onVoidInvoice: (invoiceId: String) -> Unit = {},
     onDuplicateInvoice: (invoiceId: String) -> Unit = {},
     onQuickInvoiceClick: (() -> Unit)? = null,
+    onOpenReconciliation: (() -> Unit)? = null,
+    onOpenReports: (() -> Unit)? = null,
     canWriteInvoices: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -246,6 +253,67 @@ fun InvoiceListScreen(
                                     outstandingFormatted = InvoiceSummary.formatAud(totalOutstanding),
                                     collectedFormatted = InvoiceSummary.formatAud(totalCollected)
                                 )
+                            }
+
+                            if (onQuickInvoiceClick != null || onOpenReconciliation != null || onOpenReports != null) {
+                                item(key = "finance_shortcuts") {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .testTag("finance_shortcuts_row")
+                                    ) {
+                                        if (canWriteInvoices && onQuickInvoiceClick != null) {
+                                            AssistChip(
+                                                onClick = onQuickInvoiceClick,
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                                                },
+                                                label = { Text("Quick Invoice", fontWeight = FontWeight.SemiBold) },
+                                                colors = AssistChipDefaults.assistChipColors(
+                                                    containerColor = ForestGreen,
+                                                    labelColor = PureWhite,
+                                                    leadingIconContentColor = GoldAccent
+                                                ),
+                                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f)),
+                                                modifier = Modifier.testTag("finance_shortcut_quick_invoice")
+                                            )
+                                        }
+                                        if (onOpenReconciliation != null) {
+                                            AssistChip(
+                                                onClick = onOpenReconciliation,
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                label = { Text("Bank & Expenses") },
+                                                colors = AssistChipDefaults.assistChipColors(
+                                                    containerColor = MaterialTheme.colorScheme.surface,
+                                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                                    leadingIconContentColor = MaterialTheme.colorScheme.primary
+                                                ),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                                modifier = Modifier.testTag("finance_shortcut_reconciliation")
+                                            )
+                                        }
+                                        if (onOpenReports != null) {
+                                            AssistChip(
+                                                onClick = onOpenReports,
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                label = { Text("Reports & GST") },
+                                                colors = AssistChipDefaults.assistChipColors(
+                                                    containerColor = MaterialTheme.colorScheme.surface,
+                                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                                    leadingIconContentColor = MaterialTheme.colorScheme.primary
+                                                ),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                                modifier = Modifier.testTag("finance_shortcut_reports")
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             item(key = "search_and_filters") {
@@ -369,6 +437,7 @@ private fun InvoiceDetailSheet(
     onDuplicateInvoice: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showPaymentDialog by remember { mutableStateOf(false) }
     var confirmVoid by remember { mutableStateOf(false) }
@@ -457,6 +526,9 @@ private fun InvoiceDetailSheet(
         var date by remember { mutableStateOf(todayStr) }
         var reference by remember { mutableStateOf("") }
         var notes by remember { mutableStateOf("") }
+        var attemptedSubmit by remember { mutableStateOf(false) }
+        val amountValidationError = FormValidators.validateMoneyAmount(amount, required = true, allowZero = false, fieldLabel = "Payment amount")
+        val dateValidationError = FormValidators.validateIsoDate(date, required = true, fieldLabel = "Payment date")
         val review = identicalPaymentReview?.takeIf { it.kind == IdenticalPaymentKind.RECORD_PAYMENT }
         var reason by remember(review) { mutableStateOf("") }
         // While a review is open the details are locked: the confirmation resends exactly what the server refused.
@@ -474,10 +546,32 @@ private fun InvoiceDetailSheet(
                     Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(amount, { amount = it }, enabled = editable, label = { Text("Amount AUD") }, singleLine = true)
-                    OutlinedTextField(date, { date = it }, enabled = editable, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
-                    OutlinedTextField(reference, { reference = it }, enabled = editable, label = { Text("Reference / EFT") }, singleLine = true)
-                    OutlinedTextField(notes, { notes = it }, enabled = editable, label = { Text("Notes") })
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it },
+                        enabled = editable,
+                        label = { Text("Amount AUD *") },
+                        isError = attemptedSubmit && amountValidationError != null,
+                        supportingText = if (attemptedSubmit && amountValidationError != null) {
+                            { Text(amountValidationError) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("payment_amount_input")
+                    )
+                    OutlinedTextField(
+                        value = date,
+                        onValueChange = { date = it },
+                        enabled = editable,
+                        label = { Text("Date (YYYY-MM-DD) *") },
+                        isError = attemptedSubmit && dateValidationError != null,
+                        supportingText = if (attemptedSubmit && dateValidationError != null) {
+                            { Text(dateValidationError) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("payment_date_input")
+                    )
+                    OutlinedTextField(reference, { reference = it }, enabled = editable, label = { Text("Reference / EFT") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(notes, { notes = it }, enabled = editable, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
                     if (review != null) {
                         IdenticalPaymentReviewSection(review.message, reason, { reason = it }, enabled = !busy, error = paymentError)
                     } else {
@@ -489,7 +583,17 @@ private fun InvoiceDetailSheet(
                 if (review != null) {
                     IdenticalPaymentConfirmButton(reason, busy, onConfirmIdenticalPayment)
                 } else {
-                    Button(onClick = { onRecordPayment(amount, date, reference, notes) }, enabled = !busy && amount.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            attemptedSubmit = true
+                            if (amountValidationError == null && dateValidationError == null) {
+                                val normalizedAmount = FormValidators.parseStrictMoney(amount)?.toPlainString() ?: amount.trim()
+                                onRecordPayment(normalizedAmount, date.trim(), reference.trim(), notes.trim())
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.testTag("payment_save_btn")
+                    ) {
                         Text("Save Payment")
                     }
                 }
