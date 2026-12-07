@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -72,10 +73,7 @@ data class CreateInvoiceFormState(
     @StringRes val submissionErrorResId: Int? = null
 ) {
     val parsedAmount: BigDecimal?
-        get() = runCatching {
-            val cleaned = totalAmount.replace(",", "").replace("$", "").trim()
-            if (cleaned.isBlank()) null else BigDecimal(cleaned)
-        }.getOrNull()
+        get() = FormValidators.parseStrictMoney(totalAmount)
 
     companion object {
         fun defaultDateString(offsetDays: Int): String {
@@ -313,7 +311,7 @@ class InvoicesViewModel internal constructor(
 
     fun recordPayment(invoiceId: String, amount: String, date: String, reference: String, notes: String) {
         val amountText = amount.trim()
-        val value = amountText.takeIf { it.matches(Regex("[0-9]{1,14}(?:[.][0-9]{1,2})?")) }?.toBigDecimalOrNull()
+        val value = amountText.takeIf { it.matches(Regex("[0-9]{1,14}(?:[.][0-9]{1,2})?")) }?.let { FormValidators.parseStrictMoney(it, allowFormatting = false) }
         if (value == null || value.signum() <= 0) {
             _uiState.update { it.copy(paymentError = "Enter a positive payment amount with no more than two decimal places.") }
             return
@@ -573,23 +571,10 @@ class InvoicesViewModel internal constructor(
     }
 
     fun onTotalAmountChanged(value: String) {
-        val sanitized = value.filter { it.isDigit() || it == '.' }
-        val dotCount = sanitized.count { it == '.' }
-        val normalized = if (dotCount <= 1) {
-            val parts = sanitized.split('.')
-            if (parts.size == 2 && parts[1].length > 2) {
-                "${parts[0]}.${parts[1].take(2)}"
-            } else {
-                sanitized
-            }
-        } else {
-            _uiState.value.form.totalAmount
-        }
-
         _uiState.update { state ->
             state.copy(
                 form = state.form.copy(
-                    totalAmount = normalized,
+                    totalAmount = value,
                     totalAmountError = null,
                     submissionError = null,
                     submissionErrorResId = null

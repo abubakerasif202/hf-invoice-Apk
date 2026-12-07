@@ -38,7 +38,7 @@ import java.util.UUID
 /**
  * Isolated in-memory demonstration repository for debug/QA builds ONLY.
  *
- * Strictly gated by [BuildConfig.DEBUG] so production release builds can never activate it.
+ * Available only in the separate, offline QA application.
  * Contains only synthetic Adelaide demonstration records (non-routable `.invalid` addresses and
  * fictional contacts), never writes to production endpoints, never sends emails, never modifies
  * Google Calendar events, and never records real financial transactions.
@@ -46,7 +46,7 @@ import java.util.UUID
 object PreviewDemoRepository {
 
     val isAvailable: Boolean
-        get() = BuildConfig.DEBUG
+        get() = BuildConfig.BUILD_TYPE == "qa"
 
     private val adelaideZone = JobFormat.zone
 
@@ -1398,7 +1398,7 @@ class SwitchableJobsGateway(
     private val demo: JobsGateway,
     private val isDemoActive: () -> Boolean
 ) : JobsGateway {
-    private fun active(): JobsGateway = if (BuildConfig.DEBUG && isDemoActive()) demo else live
+    private fun active(): JobsGateway = if (PreviewDemoRepository.isAvailable && isDemoActive()) demo else live
 
     override suspend fun snapshot(): JobsResult<JobsSnapshot> = active().snapshot()
     override suspend fun detail(id: String): JobsResult<Job> = active().detail(id)
@@ -1449,7 +1449,7 @@ class SwitchableInvoiceRepository(
     private val demo: InvoiceApiRepository,
     private val isDemoActive: () -> Boolean
 ) : InvoiceApiRepository() {
-    private fun active(): InvoiceApiRepository = if (BuildConfig.DEBUG && isDemoActive()) demo else live
+    private fun active(): InvoiceApiRepository = if (PreviewDemoRepository.isAvailable && isDemoActive()) demo else live
 
     override suspend fun fetchInvoices(): InvoiceRepositoryResult<InvoicesSnapshot> = active().fetchInvoices()
     override suspend fun createInvoice(request: CreateInvoiceRequest, config: WorkspaceCompanyConfig): InvoiceRepositoryResult<String> =

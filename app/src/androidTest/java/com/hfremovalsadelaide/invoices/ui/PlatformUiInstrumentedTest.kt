@@ -47,6 +47,7 @@ import com.hfremovalsadelaide.invoices.data.TruckUtilItem
 import com.hfremovalsadelaide.invoices.jobs.ConditionReportItem
 import com.hfremovalsadelaide.invoices.jobs.FakeJobsGateway
 import com.hfremovalsadelaide.invoices.jobs.JobAssignment
+import com.hfremovalsadelaide.invoices.jobs.JobFormat
 import com.hfremovalsadelaide.invoices.jobs.JobsViewModel
 import com.hfremovalsadelaide.invoices.offline.OfflineOpKind
 import com.hfremovalsadelaide.invoices.offline.QueuedOperation
@@ -302,12 +303,12 @@ class PlatformUiInstrumentedTest {
         }
 
         val layouts = mutableListOf<TextLayoutResult>()
-        rule.onNodeWithText("Operations & Dispatch")
+        rule.onNodeWithText("Operations & Dispatch", substring = true)
             .assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val layout = layouts.single()
         val lastLine = layout.lineCount - 1
-        assertEquals("The full subtitle should be laid out", "Operations & Dispatch".length, layout.getLineEnd(lastLine))
+        assertEquals("The full subtitle should be laid out", layout.layoutInput.text.length, layout.getLineEnd(lastLine))
         assertFalse("The subtitle should not be ellipsized", layout.isLineEllipsized(lastLine))
         assertTrue("The subtitle should fit its bounds", (0..lastLine).all { line ->
             layout.getLineRight(line) <= layout.size.width + 1f && layout.getLineBottom(line) <= layout.size.height + 1f
@@ -348,7 +349,9 @@ class PlatformUiInstrumentedTest {
 
     @Test
     fun moverWithAssignedJobsCanOpenDetailsWithoutDispatchOrTimeControls() {
-        val vm = JobsViewModel(FakeJobsGateway(listOf(FakeJobsGateway.fixture())))
+        val fixture = FakeJobsGateway.fixture()
+        val vm = JobsViewModel(FakeJobsGateway(listOf(fixture)))
+        vm.selectDate(JobFormat.datesCovered(fixture).first())
         rule.setContent {
             val state by vm.state.collectAsState()
             HFRemovalsTheme {

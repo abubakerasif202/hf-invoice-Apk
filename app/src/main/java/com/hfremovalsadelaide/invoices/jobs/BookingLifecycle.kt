@@ -66,6 +66,8 @@ data class JobStatusPill(val text: String, val tone: PillTone) {
             job.cancelled -> JobStatusPill("Cancelled", PillTone.DANGER)
             job.state == JobState.IN_PROGRESS -> JobStatusPill("In progress", PillTone.ACTIVE)
             job.state == JobState.PAUSED -> JobStatusPill("Paused", PillTone.SECONDARY)
+            job.state == JobState.AWAITING_COMPLETION -> JobStatusPill("Awaiting sign-off", PillTone.PRIMARY)
+            job.state == JobState.COMPLETION_EXCEPTION -> JobStatusPill("Management review", PillTone.SECONDARY)
             job.state == JobState.COMPLETED && job.signoff == SignoffStatus.SIGNED -> JobStatusPill("Signed", PillTone.SUCCESS)
             job.state == JobState.COMPLETED && job.signoff == SignoffStatus.SKIPPED -> JobStatusPill("Completed · not signed", PillTone.PRIMARY)
             job.state == JobState.COMPLETED -> JobStatusPill("Awaiting sign-off", PillTone.PRIMARY)

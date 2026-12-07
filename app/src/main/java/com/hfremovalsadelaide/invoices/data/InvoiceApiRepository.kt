@@ -290,6 +290,9 @@ open class InvoiceApiRepository {
 
     open suspend fun fetchInvoices(): InvoiceRepositoryResult<InvoicesSnapshot> =
         withContext(Dispatchers.IO) {
+            if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") {
+                return@withContext InvoiceRepositoryResult.AuthRequired
+            }
             if (!TrustedOriginPolicy.isTrustedOrigin(MANAGE_ENDPOINT)) {
                 return@withContext InvoiceRepositoryResult.NetworkError
             }
@@ -376,6 +379,9 @@ open class InvoiceApiRepository {
 
     private suspend fun postManagePayload(payload: JSONObject): InvoiceRepositoryResult<String> =
         withContext(Dispatchers.IO) {
+            if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") {
+                return@withContext InvoiceRepositoryResult.AuthRequired
+            }
             if (!TrustedOriginPolicy.isTrustedOrigin(MANAGE_ENDPOINT)) {
                 return@withContext InvoiceRepositoryResult.NetworkError
             }

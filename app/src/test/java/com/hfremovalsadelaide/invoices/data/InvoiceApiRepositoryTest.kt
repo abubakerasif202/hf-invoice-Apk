@@ -187,15 +187,19 @@ class InvoiceApiRepositoryTest {
         viewModel.onCustomerNameChanged("Sarah Chen")
         viewModel.onCustomerAddressChanged("12 Unley Rd, Unley SA 5061")
         viewModel.onServicesPerformedChanged("Piano move & stair access")
-        viewModel.onTotalAmountChanged("420.509") // should clamp to 2 decimals
+        viewModel.onTotalAmountChanged("420.509")
 
         val updated = viewModel.uiState.value.form
         assertNull(updated.customerNameError)
         assertNull(updated.customerAddressError)
         assertNull(updated.servicesPerformedError)
         assertNull(updated.totalAmountError)
-        assertEquals("420.50", updated.totalAmount)
-        assertNotNull(updated.parsedAmount)
-        assertTrue(updated.parsedAmount!!.compareTo(BigDecimal("420.50")) == 0)
+        assertEquals("420.509", updated.totalAmount)
+        assertNull(updated.parsedAmount)
+        viewModel.onTotalAmountChanged("420.50")
+        val corrected = viewModel.uiState.value.form
+        assertEquals("420.50", corrected.totalAmount)
+        assertNotNull(corrected.parsedAmount)
+        assertTrue(corrected.parsedAmount!!.compareTo(BigDecimal("420.50")) == 0)
     }
 }

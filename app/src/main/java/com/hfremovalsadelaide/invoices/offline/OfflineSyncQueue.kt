@@ -26,7 +26,9 @@ enum class OfflineOpKind(val serverKind: String) {
     CONDITION_REPORT("condition_report"),
     INVENTORY_SCAN("inventory_scan"),
     JOB_PHOTO("job_photo"),
-    STOP_EVENT("stop_event")
+    STOP_EVENT("stop_event"),
+    COMPLETION_WITNESS("completion_witness"),
+    COMPLETION_HANDOVER("completion_handover")
 }
 
 enum class QueueOpStatus { PENDING, CONFLICT, REJECTED }
@@ -80,6 +82,21 @@ class OfflineSyncQueue(
 
     val conflictCount: Int
         get() = _operations.value.count { it.status == QueueOpStatus.CONFLICT || it.status == QueueOpStatus.REJECTED }
+
+    fun pendingCompletionJobIds(): Set<String> = _operations.value
+        .filter {
+            it.status == QueueOpStatus.PENDING &&
+                (it.kind == OfflineOpKind.COMPLETION_HANDOVER || it.kind == OfflineOpKind.COMPLETION_WITNESS)
+        }
+        .map { it.jobId }
+        .toSet()
+
+    fun completionConflictFor(jobId: String): QueuedOperation? = _operations.value
+        .firstOrNull {
+            it.jobId == jobId &&
+                (it.status == QueueOpStatus.CONFLICT || it.status == QueueOpStatus.REJECTED) &&
+                (it.kind == OfflineOpKind.COMPLETION_HANDOVER || it.kind == OfflineOpKind.COMPLETION_WITNESS)
+        }
 
     @Synchronized
     fun enqueue(
