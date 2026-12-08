@@ -82,10 +82,10 @@
     <!-- Adaptive Navigation Tabs -->
     <string name="tab_dashboard">Home</string>
     <string name="tab_workspace">Workspace</string>
-    <string name="tab_invoices">Invoices</string>
+    <string name="tab_invoices">Finance</string>
     <string name="tab_new_invoice">New Invoice</string>
     <string name="tab_jobs">Jobs</string>
-    <string name="tab_customers">Clients</string>
+    <string name="tab_customers">Customers</string>
     <string name="tab_more">More</string>
 
     <!-- Native Invoice List Screen -->
@@ -145,6 +145,10 @@
     <string name="validation_customer_address_required">Please enter the customer billing or service address.</string>
     <string name="validation_services_required">Please describe the services performed.</string>
     <string name="validation_amount_invalid">Enter a valid amount greater than $0.00.</string>
+    <string name="validation_amount_required">Please enter the total amount.</string>
+    <string name="validation_amount_numeric">Enter a valid numeric amount (e.g. 450 or 450.50).</string>
+    <string name="validation_amount_positive">Total amount must be greater than $0.00.</string>
+    <string name="validation_invoice_date_required">Please enter or choose an invoice date.</string>
     <string name="validation_invoice_date_invalid">Enter or pick a valid date (YYYY-MM-DD).</string>
 
     <!-- Quick Invoice Form -->
@@ -158,4 +162,5 @@
     <string name="quick_invoice_open_full_form">Need line items or rate cards? Open Full Form</string>
     <string name="quick_invoice_submit_issue">Issue Quick Invoice</string>
     <string name="quick_invoice_submit_draft">Save Quick Draft</string>
+    <string name="quick_invoice_validation_summary">Please complete all required fields with valid values before submitting.</string>
 </resources>

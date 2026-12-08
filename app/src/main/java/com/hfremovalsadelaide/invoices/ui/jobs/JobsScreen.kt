@@ -96,6 +96,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 import androidx.compose.ui.text.style.TextOverflow
 import java.time.Duration
 import java.time.Instant
@@ -1026,7 +1027,7 @@ fun AssignCrewDialog(
                 }
                 if (vehicleUnavailable) {
                     Text(
-                        "${selectedVehicle?.name} is marked ${selectedVehicle?.status}.",
+                        "${selectedVehicle.name} is marked ${selectedVehicle.status}.",
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("assign_vehicle_unavailable")
                     )
@@ -1063,8 +1064,12 @@ fun RescheduleJobDialog(
     var startText by remember { mutableStateOf(JobFormat.editable(job.effectiveStart)) }
     var endText by remember { mutableStateOf(JobFormat.editable(job.effectiveEnd)) }
     var reason by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
     val pStart = JobFormat.parseEditable(startText)
     val pEnd = JobFormat.parseEditable(endText)
+    val windowError = if (pStart != null && pEnd != null) {
+        FormValidators.validateBookingWindow(pStart, pEnd)
+    } else null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1072,15 +1077,40 @@ fun RescheduleJobDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Updates the operational dispatch time while preserving an audit log.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(startText, { startText = it }, label = { Text("Start (yyyy-MM-dd HH:mm Adelaide)") }, isError = pStart == null, singleLine = true)
-                OutlinedTextField(endText, { endText = it }, label = { Text("End (yyyy-MM-dd HH:mm Adelaide)") }, isError = pEnd == null, singleLine = true)
-                OutlinedTextField(reason, { reason = it }, label = { Text("Reason") })
+                OutlinedTextField(
+                    value = startText,
+                    onValueChange = { startText = it },
+                    label = { Text("Start (yyyy-MM-dd HH:mm Adelaide)") },
+                    isError = pStart == null,
+                    supportingText = if (pStart == null) { { Text("Use yyyy-MM-dd HH:mm format.") } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = endText,
+                    onValueChange = { endText = it },
+                    label = { Text("End (yyyy-MM-dd HH:mm Adelaide)") },
+                    isError = pEnd == null || windowError != null,
+                    supportingText = when {
+                        pEnd == null -> ({ Text("Use yyyy-MM-dd HH:mm format.") })
+                        windowError != null -> ({ Text(windowError) })
+                        else -> null
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(reason, { reason = it }, label = { Text("Reason") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(pStart!!.toString(), pEnd!!.toString(), reason) },
-                enabled = pStart != null && pEnd != null
+                onClick = {
+                    if (!submitted && pStart != null && pEnd != null && windowError == null) {
+                        submitted = true
+                        onSave(pStart.toString(), pEnd.toString(), reason.trim())
+                    }
+                },
+                enabled = !submitted && pStart != null && pEnd != null && windowError == null
             ) { Text("Reschedule") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

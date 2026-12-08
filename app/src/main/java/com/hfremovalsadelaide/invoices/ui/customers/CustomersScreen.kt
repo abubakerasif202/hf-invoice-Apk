@@ -93,6 +93,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 
 private enum class CrmTab(val label: String) {
     DIRECTORY("Customers"),
@@ -127,9 +128,10 @@ fun CustomersScreen(
 ) {
     val context = LocalContext.current
     val crm = platformState.crm
-    val canWrite = platformState.user?.can("crm.manage") == true
-    val canReadFinancials = platformState.user?.can("invoices.read") == true
-    val canConvertToBooking = canWrite && platformState.user?.can("jobs.assign") == true
+    val currentUser = platformState.user
+    val canWrite = currentUser?.can("crm.manage") == true
+    val canReadFinancials = currentUser?.can("invoices.read") == true
+    val canConvertToBooking = canWrite && currentUser.can("jobs.assign")
     var activeTab by rememberSaveable { mutableStateOf(CrmTab.DIRECTORY) }
     var search by rememberSaveable { mutableStateOf("") }
     var stageFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -797,6 +799,7 @@ private fun CustomerProfileSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -876,6 +879,13 @@ private fun NewCustomerDialog(
     var phone by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val nameError = FormValidators.validateRequired(name, "Customer name")
+    val emailError = FormValidators.validateEmail(email, required = false)
+    val phoneError = FormValidators.validateAustralianPhone(phone, required = false)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Customer") },
@@ -886,15 +896,49 @@ private fun NewCustomerDialog(
                         FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k) })
                     }
                 }
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true)
-                OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true)
-                OutlinedTextField(address, { address = it }, label = { Text("Address") })
-                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name *") },
+                    isError = attemptedSubmit && nameError != null,
+                    supportingText = if (attemptedSubmit && nameError != null) { { Text(nameError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_customer_name_input")
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    isError = attemptedSubmit && emailError != null,
+                    supportingText = if (attemptedSubmit && emailError != null) { { Text(emailError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_customer_email_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Phone") },
+                    isError = attemptedSubmit && phoneError != null,
+                    supportingText = if (attemptedSubmit && phoneError != null) { { Text(phoneError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_customer_phone_input")
+                )
+                OutlinedTextField(address, { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name.trim(), kind, email.trim(), phone.trim(), address.trim(), notes.trim()) }, enabled = name.isNotBlank()) {
+            Button(
+                onClick = {
+                    attemptedSubmit = true
+                    if (!submitted && nameError == null && emailError == null && phoneError == null) {
+                        submitted = true
+                        onSave(name.trim(), kind, email.trim(), phone.trim(), address.trim(), notes.trim())
+                    }
+                },
+                enabled = !submitted,
+                modifier = Modifier.testTag("new_customer_save_btn")
+            ) {
                 Text("Save")
             }
         },
@@ -920,6 +964,7 @@ private fun QuoteDetailBottomSheet(
     onOpenBookingJob: (String) -> Unit,
     onRenderTemplate: (String) -> Unit
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var revisionReason by remember { mutableStateOf("") }
     var acceptTargetRevId by remember { mutableStateOf<String?>(null) }

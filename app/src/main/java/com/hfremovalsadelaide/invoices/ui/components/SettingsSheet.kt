@@ -64,6 +64,7 @@ fun SettingsSheet(
     onSignInClick: () -> Unit = {},
     onSignOutClick: () -> Unit = {}
 ) {
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(

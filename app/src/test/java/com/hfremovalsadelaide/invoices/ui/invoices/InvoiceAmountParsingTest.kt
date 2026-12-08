@@ -24,7 +24,7 @@ class InvoiceAmountParsingTest {
             vm.submitQuickInvoice()
             val form = vm.uiState.value.form
             assertEquals(input, form.totalAmount)
-            assertEquals(R.string.validation_amount_invalid, form.totalAmountError)
+            assertEquals(R.string.validation_amount_numeric, form.totalAmountError)
             assertEquals(false, form.isSubmitting)
         }
     }

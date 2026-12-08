@@ -68,6 +68,7 @@ fun JobConditionSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var phase by remember { mutableStateOf("before") }
     val existing = job.conditionReports.firstOrNull { it.phase == phase }

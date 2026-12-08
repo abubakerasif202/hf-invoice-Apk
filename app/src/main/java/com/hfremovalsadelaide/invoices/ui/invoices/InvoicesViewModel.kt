@@ -739,36 +739,29 @@ class InvoicesViewModel internal constructor(
         val form = currentState.form
         if (form.isSubmitting) return
 
-        val nameError = if (form.customerName.trim().isEmpty()) {
-            R.string.validation_customer_name_required
-        } else null
+        val validation = QuickInvoiceValidator.validate(
+            customerName = form.customerName,
+            totalAmount = form.totalAmount,
+            invoiceDate = form.issuedDate
+        )
 
-        val parsedAmount = form.parsedAmount
-        val amountError = if (parsedAmount == null || parsedAmount <= BigDecimal.ZERO) {
-            R.string.validation_amount_invalid
-        } else null
-
-        val trimmedDate = form.issuedDate.trim()
-        val parsedDate = runCatching { java.time.LocalDate.parse(trimmedDate) }.getOrNull()
-        val dateError = if (parsedDate == null) {
-            R.string.validation_invoice_date_invalid
-        } else null
-
-        if (nameError != null || amountError != null || dateError != null) {
+        if (!validation.isValid) {
             _uiState.update { state ->
                 state.copy(
                     form = state.form.copy(
-                        customerNameError = nameError,
-                        totalAmountError = amountError,
-                        issuedDateError = dateError
+                        customerNameError = validation.customerNameError,
+                        totalAmountError = validation.totalAmountError,
+                        issuedDateError = validation.invoiceDateError
                     )
                 )
             }
             return
         }
 
-        val amount = parsedAmount ?: return
-        val dueIso = parsedDate!!.plusDays(7).toString()
+        val amount = validation.parsedAmount ?: return
+        val parsedDate = validation.parsedDate ?: return
+        val trimmedDate = form.issuedDate.trim()
+        val dueIso = parsedDate.plusDays(7).toString()
         val request = CreateInvoiceRequest(
             customerId = form.selectedCustomerId,
             customerName = form.customerName.trim(),

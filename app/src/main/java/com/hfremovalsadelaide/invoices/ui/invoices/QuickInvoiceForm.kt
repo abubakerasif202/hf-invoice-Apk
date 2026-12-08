@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -135,6 +136,25 @@ fun QuickInvoiceForm(
 
     val focusManager = LocalFocusManager.current
     var showDatePicker by remember { mutableStateOf(false) }
+    var hasAttemptedSubmit by remember { mutableStateOf(false) }
+    var customerNameTouched by remember { mutableStateOf(false) }
+    var totalAmountTouched by remember { mutableStateOf(false) }
+    var invoiceDateTouched by remember { mutableStateOf(false) }
+
+    val validation = remember(formState.customerName, formState.totalAmount, formState.issuedDate) {
+        QuickInvoiceValidator.validate(
+            customerName = formState.customerName,
+            totalAmount = formState.totalAmount,
+            invoiceDate = formState.issuedDate
+        )
+    }
+
+    val customerNameError = formState.customerNameError
+        ?: if (hasAttemptedSubmit || customerNameTouched) validation.customerNameError else null
+    val totalAmountError = formState.totalAmountError
+        ?: if (hasAttemptedSubmit || totalAmountTouched) validation.totalAmountError else null
+    val invoiceDateError = formState.issuedDateError
+        ?: if (hasAttemptedSubmit || invoiceDateTouched) validation.invoiceDateError else null
 
     val todayIso = remember { LocalDate.now().toString() }
     val yesterdayIso = remember { LocalDate.now().minusDays(1).toString() }
@@ -149,7 +169,13 @@ fun QuickInvoiceForm(
         topBar = {
             QuickInvoiceTopBar(
                 onBackClick = onNavigateBack,
-                onResetClick = onResetForm
+                onResetClick = {
+                    hasAttemptedSubmit = false
+                    customerNameTouched = false
+                    totalAmountTouched = false
+                    invoiceDateTouched = false
+                    onResetForm()
+                }
             )
         }
     ) { innerPadding ->
@@ -178,10 +204,20 @@ fun QuickInvoiceForm(
                         showSignInAction = formState.submissionErrorResId == R.string.create_invoice_auth_needed,
                         onSignInClick = onGoToSignIn
                     )
+                } else if (hasAttemptedSubmit && !validation.isValid) {
+                    QuickInvoiceErrorBanner(
+                        message = stringResource(id = R.string.quick_invoice_validation_summary),
+                        showSignInAction = false,
+                        onSignInClick = {},
+                        testTagValue = "quick_invoice_validation_banner"
+                    )
                 }
 
                 // Live Branded Invoice Summary Hero Card
-                QuickInvoiceHeroPreview(formState = formState)
+                QuickInvoiceHeroPreview(
+                    formState = formState,
+                    validatedAmount = validation.parsedAmount
+                )
 
                 // Primary Material 3 Form Card
                 Surface(
@@ -237,6 +273,7 @@ fun QuickInvoiceForm(
                                         FilterChip(
                                             selected = selected,
                                             onClick = {
+                                                customerNameTouched = true
                                                 onSelectCustomer(if (selected) null else customer)
                                             },
                                             label = {
@@ -267,19 +304,36 @@ fun QuickInvoiceForm(
                         // 1. Customer Name (Material 3 OutlinedTextField)
                         OutlinedTextField(
                             value = formState.customerName,
-                            onValueChange = onCustomerNameChanged,
+                            onValueChange = {
+                                customerNameTouched = true
+                                onCustomerNameChanged(it)
+                            },
                             label = { Text(stringResource(id = R.string.field_customer_name)) },
                             placeholder = { Text(stringResource(id = R.string.field_customer_name_hint)) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Person,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = if (customerNameError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                 )
                             },
-                            isError = formState.customerNameError != null,
-                            supportingText = formState.customerNameError?.let {
-                                { Text(stringResource(id = it)) }
+                            trailingIcon = if (customerNameError != null) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            } else null,
+                            isError = customerNameError != null,
+                            supportingText = customerNameError?.let { errorRes ->
+                                {
+                                    Text(
+                                        text = stringResource(id = errorRes),
+                                        modifier = Modifier.testTag("quick_invoice_customer_name_error")
+                                    )
+                                }
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
@@ -300,7 +354,10 @@ fun QuickInvoiceForm(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = formState.totalAmount,
-                                onValueChange = onTotalAmountChanged,
+                                onValueChange = {
+                                    totalAmountTouched = true
+                                    onTotalAmountChanged(it)
+                                },
                                 label = { Text(stringResource(id = R.string.field_total_amount)) },
                                 placeholder = { Text(stringResource(id = R.string.field_total_amount_hint)) },
                                 prefix = {
@@ -308,7 +365,7 @@ fun QuickInvoiceForm(
                                         text = "$ ",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (totalAmountError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 },
                                 suffix = {
@@ -325,9 +382,14 @@ fun QuickInvoiceForm(
                                         )
                                     }
                                 },
-                                isError = formState.totalAmountError != null,
-                                supportingText = formState.totalAmountError?.let {
-                                    { Text(stringResource(id = it)) }
+                                isError = totalAmountError != null,
+                                supportingText = totalAmountError?.let { errorRes ->
+                                    {
+                                        Text(
+                                            text = stringResource(id = errorRes),
+                                            modifier = Modifier.testTag("quick_invoice_total_amount_error")
+                                        )
+                                    }
                                 },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
@@ -354,7 +416,10 @@ fun QuickInvoiceForm(
                                     val selected = formState.totalAmount == rawValue
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { onTotalAmountChanged(rawValue) },
+                                        onClick = {
+                                            totalAmountTouched = true
+                                            onTotalAmountChanged(rawValue)
+                                        },
                                         label = {
                                             Text(
                                                 text = label,
@@ -383,14 +448,17 @@ fun QuickInvoiceForm(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = formState.issuedDate,
-                                onValueChange = onInvoiceDateChanged,
+                                onValueChange = {
+                                    invoiceDateTouched = true
+                                    onInvoiceDateChanged(it)
+                                },
                                 label = { Text(stringResource(id = R.string.quick_invoice_field_date)) },
                                 placeholder = { Text(stringResource(id = R.string.quick_invoice_field_date_hint)) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Rounded.CalendarMonth,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
+                                        tint = if (invoiceDateError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 },
                                 trailingIcon = {
@@ -419,9 +487,14 @@ fun QuickInvoiceForm(
                                         }
                                     }
                                 },
-                                isError = formState.issuedDateError != null,
-                                supportingText = formState.issuedDateError?.let {
-                                    { Text(stringResource(id = it)) }
+                                isError = invoiceDateError != null,
+                                supportingText = invoiceDateError?.let { errorRes ->
+                                    {
+                                        Text(
+                                            text = stringResource(id = errorRes),
+                                            modifier = Modifier.testTag("quick_invoice_date_error")
+                                        )
+                                    }
                                 },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
@@ -452,7 +525,10 @@ fun QuickInvoiceForm(
                                     val selected = formState.issuedDate == iso
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { onInvoiceDateChanged(iso) },
+                                        onClick = {
+                                            invoiceDateTouched = true
+                                            onInvoiceDateChanged(iso)
+                                        },
                                         label = {
                                             Text(
                                                 text = label,
@@ -507,7 +583,12 @@ fun QuickInvoiceForm(
                 Button(
                     onClick = {
                         focusManager.clearFocus()
-                        onSubmit()
+                        if (validation.isValid) {
+                            hasAttemptedSubmit = false
+                            onSubmit()
+                        } else {
+                            hasAttemptedSubmit = true
+                        }
                     },
                     enabled = !formState.isSubmitting,
                     colors = ButtonDefaults.buttonColors(
@@ -595,6 +676,7 @@ fun QuickInvoiceForm(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
+                            invoiceDateTouched = true
                             onInvoiceDateChanged(formatQuickUtcMillisToIso(millis))
                         }
                         showDatePicker = false
@@ -724,8 +806,11 @@ private fun QuickInvoiceTopBar(
 }
 
 @Composable
-private fun QuickInvoiceHeroPreview(formState: CreateInvoiceFormState) {
-    val displayAmount = InvoiceSummary.formatAud(formState.parsedAmount ?: BigDecimal.ZERO)
+private fun QuickInvoiceHeroPreview(
+    formState: CreateInvoiceFormState,
+    validatedAmount: BigDecimal?
+) {
+    val displayAmount = InvoiceSummary.formatAud(validatedAmount ?: BigDecimal.ZERO)
     val computedDueDate = remember(formState.issuedDate) {
         runCatching { LocalDate.parse(formState.issuedDate.trim()).plusDays(7).toString() }
             .getOrElse { formState.dueDate }
@@ -892,7 +977,8 @@ private fun QuickStatusChoiceTile(
 private fun QuickInvoiceErrorBanner(
     message: String,
     showSignInAction: Boolean,
-    onSignInClick: () -> Unit
+    onSignInClick: () -> Unit,
+    testTagValue: String = "quick_invoice_error_banner"
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -900,7 +986,7 @@ private fun QuickInvoiceErrorBanner(
         border = BorderStroke(1.dp, ErrorCrimson.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("quick_invoice_error_banner")
+            .testTag(testTagValue)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(

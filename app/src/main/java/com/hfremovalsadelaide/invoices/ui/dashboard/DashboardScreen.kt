@@ -1,7 +1,6 @@
 package com.hfremovalsadelaide.invoices.ui.dashboard
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,9 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -77,7 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hfremovalsadelaide.invoices.R
 import com.hfremovalsadelaide.invoices.data.AnalyticsSnapshot
-import com.hfremovalsadelaide.invoices.data.MonthlyTrendPoint
+import com.hfremovalsadelaide.invoices.data.InvoiceStatus
+import com.hfremovalsadelaide.invoices.data.InvoiceSummary
 import com.hfremovalsadelaide.invoices.data.OperationsSnapshot
 import com.hfremovalsadelaide.invoices.jobs.Job
 import com.hfremovalsadelaide.invoices.jobs.JobFormat
@@ -96,6 +93,7 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -238,6 +236,12 @@ fun DashboardScreen(
     onAddCustomer: () -> Unit = {},
     onCreateQuotation: () -> Unit = {},
     onSyncBookings: () -> Unit = {},
+    onNavigateEnquiries: () -> Unit = {},
+    onNavigateFleet: () -> Unit = {},
+    onNavigateStaff: () -> Unit = {},
+    onNavigateInvoices: () -> Unit = {},
+    invoices: List<InvoiceSummary> = emptyList(),
+    onNavigateInvoicesWithStatus: (InvoiceStatus?) -> Unit = { onNavigateInvoices() },
     modifier: Modifier = Modifier
 ) {
     val user = platformState.user
@@ -330,6 +334,72 @@ fun DashboardScreen(
                             jobsSnapshot = jobsSnapshot,
                             analytics = analytics
                         )
+                    }
+                }
+
+                // Compact Operations Pulse Grid: New Enquiries, Unassigned Jobs, Workforce & Fleet Availability
+                if (user != null && (user.can("reports.read") || user.can("jobs.assign") || user.can("crm.read"))) {
+                    item(key = "operations_pulse") {
+                        val ops = analytics?.operations
+                        val pendingEnquiries = platformState.enquiries?.summary?.pending
+                            ?: platformState.enquiries?.enquiries?.count {
+                                it.status == "new" || it.status == "pending"
+                            }
+                            ?: 0
+                        val unassignedJobsCount = ops?.unassignedBookings ?: jobsSnapshot?.jobs?.count {
+                            !it.cancelled && (it.truck.isNullOrBlank() || it.assignees.isEmpty())
+                        } ?: 0
+                        val fleetVehicles = platformState.fleet?.vehicles.orEmpty()
+                        val trucksTotal = ops?.trucksTotal?.takeIf { it > 0 } ?: fleetVehicles.size
+                        val trucksReady = ops?.trucksAvailableToday ?: fleetVehicles.count { it.status == "active" }
+                        val staffScheduled = ops?.staffScheduledToday ?: platformState.staff.size
+                        val staffWorking = ops?.staffWorkingNow ?: 0
+
+                        val pulseCards = listOf(
+                            KpiCardData(
+                                label = "New Enquiries",
+                                value = pendingEnquiries.toString(),
+                                highlight = pendingEnquiries > 0,
+                                hint = if (pendingEnquiries > 0) "Tap to review leads" else "Inbox up to date",
+                                onClick = if (user.can("crm.read")) onNavigateEnquiries else null,
+                                testTag = "dashboard_pulse_enquiries"
+                            ),
+                            KpiCardData(
+                                label = "Unassigned Jobs",
+                                value = unassignedJobsCount.toString(),
+                                highlight = unassignedJobsCount > 0,
+                                hint = if (unassignedJobsCount > 0) "Needs crew or truck" else "All jobs assigned",
+                                onClick = onNavigateJobsDispatch,
+                                testTag = "dashboard_pulse_unassigned"
+                            ),
+                            KpiCardData(
+                                label = "Workforce Active",
+                                value = if (staffScheduled > 0) "$staffWorking/$staffScheduled" else staffWorking.toString(),
+                                highlight = false,
+                                hint = "$staffWorking on shift · $staffScheduled scheduled",
+                                onClick = if (user.can("staff.manage") || user.can("jobs.assign")) onNavigateStaff else null,
+                                testTag = "dashboard_pulse_workforce"
+                            ),
+                            KpiCardData(
+                                label = "Fleet Available",
+                                value = if (trucksTotal > 0) "$trucksReady/$trucksTotal" else trucksReady.toString(),
+                                highlight = trucksTotal > 0 && trucksReady == 0,
+                                hint = if (ops != null) "${ops.trucksOnJobsToday} on jobs · ${ops.trucksUnavailable} off-road" else "Ready for dispatch",
+                                onClick = if (user.can("fleet.read")) onNavigateFleet else null,
+                                testTag = "dashboard_pulse_fleet"
+                            )
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("dashboard_operations_pulse")
+                        ) {
+                            Text(
+                                text = "OPERATIONS PULSE",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            KpiCardGrid(pulseCards)
+                        }
                     }
                 }
 
@@ -456,44 +526,46 @@ fun DashboardScreen(
                     }
                 }
 
-                // Revenue trend visualization (Owners / Admins with analytics.read)
-                if (analytics != null && user?.can("reports.read") == true && analytics.monthlyTrends.isNotEmpty()) {
-                    item(key = "revenue_chart") {
-                        HfSectionCard(title = "Monthly Invoiced vs Received (AUD)") {
-                            RevenueTrendChart(trends = analytics.monthlyTrends)
-                            if (analytics.truckUtilisation.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Fleet Utilisation",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                val maxMins = analytics.truckUtilisation.maxOfOrNull { it.workingMinutes }?.coerceAtLeast(60) ?: 60
-                                analytics.truckUtilisation.take(4).forEach { truck ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(
-                                                truck.truck,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            Text(
-                                                "${truck.jobs} jobs · ${JobFormat.duration(truck.workingMinutes)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { (truck.workingMinutes.toFloat() / maxMins.toFloat()).coerceIn(0f, 1f) },
-                                            color = MaterialTheme.colorScheme.primary,
-                                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(7.dp)
-                                                .clip(RoundedCornerShape(4.dp))
+                // Interactive Financial Overview visualization (Monthly Invoice Totals & Payment Statuses)
+                val canViewFinanceCharts = user?.can("reports.read") == true || user?.can("invoices.read") == true
+                if (canViewFinanceCharts && ((analytics?.monthlyTrends?.isNotEmpty() == true) || invoices.isNotEmpty() || analytics != null)) {
+                    item(key = "financial_overview_chart") {
+                        FinancialOverviewCard(
+                            analytics = analytics,
+                            invoices = invoices,
+                            onOpenFinanceWithStatus = onNavigateInvoicesWithStatus
+                        )
+                    }
+                }
+
+                // Fleet Utilisation breakdown (Owners / Admins with reports.read)
+                if (analytics != null && user?.can("reports.read") == true && analytics.truckUtilisation.isNotEmpty()) {
+                    item(key = "fleet_utilisation") {
+                        HfSectionCard(title = "Fleet Utilisation") {
+                            val maxMins = analytics.truckUtilisation.maxOfOrNull { it.workingMinutes }?.coerceAtLeast(60) ?: 60
+                            analytics.truckUtilisation.take(4).forEach { truck ->
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            truck.truck,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            "${truck.jobs} jobs · ${JobFormat.duration(truck.workingMinutes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    LinearProgressIndicator(
+                                        progress = { (truck.workingMinutes.toFloat() / maxMins.toFloat()).coerceIn(0f, 1f) },
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
                                 }
                             }
                         }
@@ -506,8 +578,10 @@ fun DashboardScreen(
                 val fleetAlerts = platformState.fleet?.alerts.orEmpty()
                 val fleetOverlaps = platformState.fleet?.overlaps.orEmpty()
                 val pendingPortal = platformState.crm?.portalSubmissions?.count { it.status == "pending_review" } ?: 0
+                val overdueInvoices = analytics?.overdueInvoices ?: 0
+                val pendingEnquiriesAlert = platformState.enquiries?.summary?.pending ?: 0
 
-                if (conflictCount > 0 || missingCount > 0 || fleetAlerts.isNotEmpty() || fleetOverlaps.isNotEmpty() || pendingPortal > 0) {
+                if (conflictCount > 0 || missingCount > 0 || fleetAlerts.isNotEmpty() || fleetOverlaps.isNotEmpty() || pendingPortal > 0 || overdueInvoices > 0 || pendingEnquiriesAlert > 0) {
                     item(key = "alerts") {
                         HfSectionCard(
                             title = "Attention Required",
@@ -515,25 +589,45 @@ fun DashboardScreen(
                                 Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = GoldAccent)
                             }
                         ) {
+                            if (overdueInvoices > 0 && analytics != null) {
+                                Text(
+                                    "• $overdueInvoices overdue invoice(s) totalling $${analytics.overdueBalance} AUD",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.clickable(onClick = onNavigateInvoices)
+                                )
+                            }
                             if (conflictCount > 0 || fleetOverlaps.isNotEmpty()) {
                                 Text(
                                     "• ${maxOf(conflictCount, fleetOverlaps.size)} potential truck/crew overlap(s) detected on Dispatch Board",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.clickable(onClick = onNavigateJobsDispatch)
                                 )
                             }
                             if (missingCount > 0) {
                                 Text(
                                     "• $missingCount booking(s) missing truck, crew, pickup, or confirmation details",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.clickable(onClick = onNavigateJobsDispatch)
+                                )
+                            }
+                            if (pendingEnquiriesAlert > 0 && user?.can("crm.read") == true) {
+                                Text(
+                                    "• $pendingEnquiriesAlert new Gmail enquiry lead(s) awaiting quote or reply",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable(onClick = onNavigateEnquiries)
                                 )
                             }
                             fleetAlerts.take(3).forEach { alert ->
                                 Text(
                                     "• ${alert.vehicleName}: ${alert.message}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.clickable(onClick = onNavigateFleet)
                                 )
                             }
                             if (pendingPortal > 0) {
@@ -634,8 +728,10 @@ private fun ExecutiveFinancialHeroCard(
     analytics: AnalyticsSnapshot,
     onOpenAnalytics: () -> Unit
 ) {
-    val invoicedDouble = analytics.revenueInvoicedInclGst.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val receivedDouble = analytics.paymentsReceived.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val invoicedDouble = FormValidators.parseCurrencyDisplay(analytics.revenueInvoicedInclGst)
+        ?.toDouble()?.coerceAtLeast(0.0) ?: 0.0
+    val receivedDouble = FormValidators.parseCurrencyDisplay(analytics.paymentsReceived)
+        ?.toDouble()?.coerceAtLeast(0.0) ?: 0.0
     val collectionRatio = if (invoicedDouble > 0.0) (receivedDouble / invoicedDouble).toFloat().coerceIn(0f, 1f) else 0f
     val collectionPct = (collectionRatio * 100f).roundToInt()
 
@@ -856,6 +952,11 @@ private fun KpiCardGrid(cards: List<KpiCardData>) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 rowItems.forEach { card ->
+                    val cardModifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .let { m -> if (card.testTag != null) m.testTag(card.testTag) else m }
+                        .let { m -> if (card.onClick != null) m.clickable(onClick = card.onClick) else m }
                     Card(
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(
@@ -869,7 +970,7 @@ private fun KpiCardGrid(cards: List<KpiCardData>) {
                             width = 1.dp,
                             color = if (card.highlight) GoldAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline
                         ),
-                        modifier = Modifier.weight(1f).fillMaxHeight()
+                        modifier = cardModifier
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -971,87 +1072,14 @@ private fun operationsTiles(o: OperationsSnapshot): List<KpiCardData> = listOf(
     KpiCardData("Maintenance Due", o.maintenanceDue.size.toString(), o.maintenanceDue.isNotEmpty(), "Rego 30d · service 14d")
 )
 
-private data class KpiCardData(val label: String, val value: String, val highlight: Boolean, val hint: String? = null)
-
-@Composable
-private fun RevenueTrendChart(trends: List<MonthlyTrendPoint>) {
-    val recent = trends.takeLast(6)
-    val invoicedValues = recent.map { it.invoicedInclGst.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 }
-    val paidValues = recent.map { it.paymentsReceived.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 }
-    val peak = (invoicedValues + paidValues).maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            LegendDot("Invoiced", ForestActive)
-            LegendDot("Payments", GoldAccent)
-        }
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(136.dp)
-                .padding(top = 6.dp)
-        ) {
-            val groupCount = recent.size.coerceAtLeast(1)
-            val groupWidth = size.width / groupCount
-            val barWidth = (groupWidth * 0.28f).coerceAtLeast(8.dp.toPx())
-            val gap = (groupWidth * 0.08f).coerceAtLeast(3.dp.toPx())
-            val chartH = size.height - 6.dp.toPx()
-
-            // Subtle horizontal reference gridlines
-            listOf(0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
-                val y = size.height - chartH * frac
-                drawLine(
-                    color = gridColor.copy(alpha = 0.55f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-
-            for (i in recent.indices) {
-                val invH = ((invoicedValues[i] / peak) * chartH).toFloat().coerceAtLeast(4f)
-                val paidH = ((paidValues[i] / peak) * chartH).toFloat().coerceAtLeast(4f)
-                val baseX = i * groupWidth + (groupWidth - (barWidth * 2 + gap)) / 2f
-
-                drawRoundRect(
-                    color = ForestActive,
-                    topLeft = Offset(baseX, size.height - invH),
-                    size = Size(barWidth, invH),
-                    cornerRadius = CornerRadius(8f, 8f)
-                )
-                drawRoundRect(
-                    color = GoldAccent,
-                    topLeft = Offset(baseX + barWidth + gap, size.height - paidH),
-                    size = Size(barWidth, paidH),
-                    cornerRadius = CornerRadius(8f, 8f)
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-            recent.forEach { pt ->
-                Text(
-                    text = pt.month.takeLast(5),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LegendDot(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color)
-        )
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
+private data class KpiCardData(
+    val label: String,
+    val value: String,
+    val highlight: Boolean,
+    val hint: String? = null,
+    val onClick: (() -> Unit)? = null,
+    val testTag: String? = null
+)
 
 @Composable
 private fun TodayJobTimelineCard(

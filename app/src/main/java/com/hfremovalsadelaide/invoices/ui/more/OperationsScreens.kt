@@ -19,12 +19,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -49,12 +52,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
 import com.hfremovalsadelaide.invoices.data.BankReconciliationEntryRecord
 import com.hfremovalsadelaide.invoices.data.CalendarApplyAction
 import com.hfremovalsadelaide.invoices.data.EnquiryAttachmentRecord
@@ -413,7 +416,7 @@ internal fun CalendarReconciliationScreen(
         if (itemsList.isEmpty()) {
             item {
                 EmptyStateCard(
-                    Icons.Rounded.EventNote,
+                    Icons.AutoMirrored.Rounded.EventNote,
                     "No discrepancies detected",
                     "Run Live Check to audit Google Calendar bookings against the app."
                 )
@@ -707,7 +710,7 @@ internal fun EnquiryDetailDialog(
     onOpenAttachment: (String, EnquiryAttachmentRecord) -> Unit
 ) {
     val e = conversation.enquiry
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var reply by remember(e.id) { mutableStateOf(conversation.suggestedReply?.body.orEmpty()) }
     var followDate by remember(e.id) { mutableStateOf(e.followUpAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toLocalDate().toString() }.getOrNull() }.orEmpty()) }
     var followNote by remember(e.id) { mutableStateOf(e.followUpNote) }
@@ -780,7 +783,10 @@ internal fun EnquiryDetailDialog(
                     conversation.suggestedReply?.let { suggestion ->
                         Text("Suggested reply (you send it yourself)", fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(value = reply, onValueChange = { reply = it }, minLines = 5, modifier = Modifier.fillMaxWidth().testTag("enquiry_reply"))
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(reply)) }) { Text("Copy reply") }
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Enquiry reply", reply))
+                        }) { Text("Copy reply") }
                         if (suggestion.missingInformation.isNotEmpty()) {
                             Text("Asks for: " + suggestion.missingInformation.joinToString("; "), style = MaterialTheme.typography.labelSmall)
                         }
@@ -1256,6 +1262,12 @@ private fun RecordBankEntryDialog(
     var reference by remember { mutableStateOf("") }
     var counterparty by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val dateError = FormValidators.validateIsoDate(occurredOn, required = true, fieldLabel = "Entry date")
+    val amountError = FormValidators.validateMoneyAmount(amount, required = true, allowZero = false, fieldLabel = "Amount")
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Record External Bank Entry") },
@@ -1265,17 +1277,40 @@ private fun RecordBankEntryDialog(
                     FilterChip(selected = direction == "inbound", onClick = { direction = "inbound" }, label = { Text("Inbound Receipt") })
                     FilterChip(selected = direction == "outbound", onClick = { direction = "outbound" }, label = { Text("Outbound Transfer") })
                 }
-                OutlinedTextField(occurredOn, { occurredOn = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
-                OutlinedTextField(amount, { amount = it }, label = { Text("Amount AUD") }, singleLine = true)
-                OutlinedTextField(reference, { reference = it }, label = { Text("Bank reference") }, singleLine = true)
-                OutlinedTextField(counterparty, { counterparty = it }, label = { Text("Customer / Subcontractor") }, singleLine = true)
-                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+                OutlinedTextField(
+                    value = occurredOn,
+                    onValueChange = { occurredOn = it },
+                    label = { Text("Date (YYYY-MM-DD) *") },
+                    isError = attemptedSubmit && dateError != null,
+                    supportingText = if (attemptedSubmit && dateError != null) { { Text(dateError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text("Amount AUD *") },
+                    isError = attemptedSubmit && amountError != null,
+                    supportingText = if (attemptedSubmit && amountError != null) { { Text(amountError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(reference, { reference = it }, label = { Text("Bank reference") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(counterparty, { counterparty = it }, label = { Text("Customer / Subcontractor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(direction, occurredOn.trim(), amount.trim(), reference.trim(), counterparty.trim(), notes.trim()) },
-                enabled = amount.trim().toDoubleOrNull()?.let { it > 0 } == true
+                onClick = {
+                    attemptedSubmit = true
+                    if (!submitted && dateError == null && amountError == null) {
+                        submitted = true
+                        val normalized = FormValidators.parseStrictMoney(amount)?.toPlainString() ?: amount.trim()
+                        onSave(direction, occurredOn.trim(), normalized, reference.trim(), counterparty.trim(), notes.trim())
+                    }
+                },
+                enabled = !submitted
             ) { Text("Save Entry") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

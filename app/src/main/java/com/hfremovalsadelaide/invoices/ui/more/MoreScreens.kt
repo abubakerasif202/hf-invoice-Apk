@@ -100,6 +100,9 @@ import com.hfremovalsadelaide.invoices.ui.theme.ForestGreen
 import com.hfremovalsadelaide.invoices.ui.theme.GoldAccent
 import com.hfremovalsadelaide.invoices.ui.theme.GoldShimmer
 import com.hfremovalsadelaide.invoices.ui.theme.PureWhite
+import com.hfremovalsadelaide.invoices.ui.validation.FormValidators
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 
 @Composable
@@ -956,10 +959,11 @@ private fun TimesheetsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            if (!tsSnap?.statements.isNullOrEmpty()) {
+            val statements = tsSnap?.statements.orEmpty()
+            if (statements.isNotEmpty()) {
                 item {
                     HfSectionCard(title = "Payment Statements") {
-                        tsSnap?.statements.orEmpty().forEach { st ->
+                        statements.forEach { st ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("${st.statementNumber} · ${st.staffName}", fontWeight = FontWeight.SemiBold)
@@ -1209,14 +1213,46 @@ private fun InviteStaffDialog(
     var role by remember { mutableStateOf("driver") }
     var empType by remember { mutableStateOf("employee") }
     var rate by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val nameError = FormValidators.validateRequired(name, "Full name")
+    val emailError = FormValidators.validateEmail(email, required = true)
+    val phoneError = FormValidators.validateAustralianPhone(phone, required = false)
+    val rateError = FormValidators.validateMoneyAmount(rate, required = false, allowZero = false, fieldLabel = "Hourly rate")
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Create Staff Invite") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Full name") }, singleLine = true)
-                OutlinedTextField(email, { email = it }, label = { Text("Work email") }, singleLine = true)
-                OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Full name *") },
+                    isError = attemptedSubmit && nameError != null,
+                    supportingText = if (attemptedSubmit && nameError != null) { { Text(nameError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Work email *") },
+                    isError = attemptedSubmit && emailError != null,
+                    supportingText = if (attemptedSubmit && emailError != null) { { Text(emailError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Phone") },
+                    isError = attemptedSubmit && phoneError != null,
+                    supportingText = if (attemptedSubmit && phoneError != null) { { Text(phoneError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("driver", "mover", "subcontractor", "dispatcher").forEach { r ->
                         FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r) })
@@ -1227,13 +1263,28 @@ private fun InviteStaffDialog(
                         FilterChip(selected = empType == e, onClick = { empType = e }, label = { Text(e) })
                     }
                 }
-                OutlinedTextField(rate, { rate = it }, label = { Text("Hourly rate AUD (optional)") }, singleLine = true)
+                OutlinedTextField(
+                    value = rate,
+                    onValueChange = { rate = it },
+                    label = { Text("Hourly rate AUD (optional)") },
+                    isError = attemptedSubmit && rateError != null,
+                    supportingText = if (attemptedSubmit && rateError != null) { { Text(rateError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(name.trim(), email.trim(), phone.trim(), role, empType, rate.trim().ifBlank { null }) },
-                enabled = name.isNotBlank() && email.contains("@")
+                onClick = {
+                    attemptedSubmit = true
+                    if (!submitted && nameError == null && emailError == null && phoneError == null && rateError == null) {
+                        submitted = true
+                        val normalizedRate = rate.trim().ifBlank { null }?.let { FormValidators.parseStrictMoney(it)?.toPlainString() ?: it }
+                        onSave(name.trim(), email.trim(), phone.trim(), role, empType, normalizedRate)
+                    }
+                },
+                enabled = !submitted
             ) { Text("Create Invite") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -1327,6 +1378,16 @@ private fun AddVehicleLogDialog(
     var notes by remember { mutableStateOf("") }
     var inspectionPassed by remember { mutableStateOf(true) }
     var nextDueDate by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val dateError = FormValidators.validateIsoDate(occurredOn, required = true, fieldLabel = "Log date")
+    val costError = FormValidators.validateMoneyAmount(cost, required = false, allowZero = true, fieldLabel = "Cost")
+    val odoError = FormValidators.validateNonNegativeInt(odometer, required = false, fieldLabel = "Odometer")
+    val dueError = if (kind == "inspection" || kind == "service") {
+        FormValidators.validateIsoDate(nextDueDate, required = false, fieldLabel = "Next due date")
+    } else null
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Log Fleet Activity · $vehicleName") },
@@ -1337,33 +1398,73 @@ private fun AddVehicleLogDialog(
                         FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k) })
                     }
                 }
-                OutlinedTextField(occurredOn, { occurredOn = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
-                OutlinedTextField(cost, { cost = it }, label = { Text("Cost AUD") }, singleLine = true)
-                OutlinedTextField(odometer, { odometer = it }, label = { Text("Odometer km") }, singleLine = true)
-                OutlinedTextField(vendor, { vendor = it }, label = { Text("Vendor / Workshop") }, singleLine = true)
+                OutlinedTextField(
+                    value = occurredOn,
+                    onValueChange = { occurredOn = it },
+                    label = { Text("Date (YYYY-MM-DD) *") },
+                    isError = attemptedSubmit && dateError != null,
+                    supportingText = if (attemptedSubmit && dateError != null) { { Text(dateError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cost,
+                    onValueChange = { cost = it },
+                    label = { Text("Cost AUD") },
+                    isError = attemptedSubmit && costError != null,
+                    supportingText = if (attemptedSubmit && costError != null) { { Text(costError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = odometer,
+                    onValueChange = { odometer = it },
+                    label = { Text("Odometer km") },
+                    isError = attemptedSubmit && odoError != null,
+                    supportingText = if (attemptedSubmit && odoError != null) { { Text(odoError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(vendor, { vendor = it }, label = { Text("Vendor / Workshop") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (kind == "inspection" || kind == "service") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = inspectionPassed, onClick = { inspectionPassed = true }, label = { Text("Passed") })
                         FilterChip(selected = !inspectionPassed, onClick = { inspectionPassed = false }, label = { Text("Failed / Action") })
                     }
-                    OutlinedTextField(nextDueDate, { nextDueDate = it }, label = { Text("Next due date (YYYY-MM-DD)") }, singleLine = true)
+                    OutlinedTextField(
+                        value = nextDueDate,
+                        onValueChange = { nextDueDate = it },
+                        label = { Text("Next due date (YYYY-MM-DD)") },
+                        isError = attemptedSubmit && dueError != null,
+                        supportingText = if (attemptedSubmit && dueError != null) { { Text(dueError) } } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(
-                    kind,
-                    occurredOn.trim(),
-                    cost.trim().ifBlank { null },
-                    odometer.trim().toIntOrNull(),
-                    vendor.trim(),
-                    notes.trim(),
-                    if (kind == "inspection") inspectionPassed else null,
-                    nextDueDate.trim().ifBlank { null }
-                )
-            }) { Text("Save Log") }
+            Button(
+                onClick = {
+                    attemptedSubmit = true
+                    if (!submitted && dateError == null && costError == null && odoError == null && dueError == null) {
+                        submitted = true
+                        val normalizedCost = cost.trim().ifBlank { null }?.let { FormValidators.parseStrictMoney(it)?.toPlainString() ?: it }
+                        onSave(
+                            kind,
+                            occurredOn.trim(),
+                            normalizedCost,
+                            odometer.trim().toIntOrNull(),
+                            vendor.trim(),
+                            notes.trim(),
+                            if (kind == "inspection") inspectionPassed else null,
+                            nextDueDate.trim().ifBlank { null }
+                        )
+                    }
+                },
+                enabled = !submitted
+            ) { Text("Save Log") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1426,26 +1527,94 @@ private fun SubmitTimesheetDialog(
     var breakMins by remember { mutableStateOf("30") }
     var reimb by remember { mutableStateOf("0") }
     var notes by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+
+    val dateError = FormValidators.validateIsoDate(workDate, required = true, fieldLabel = "Work date")
+    val regError = FormValidators.validateHours(regHours, required = true, allowZero = true, fieldLabel = "Regular hours")
+    val otError = FormValidators.validateHours(otHours, required = false, allowZero = true, fieldLabel = "Overtime hours")
+    val breakError = FormValidators.validateNonNegativeInt(breakMins, required = false, maxValue = 480, fieldLabel = "Break minutes")
+    val reimbError = FormValidators.validateMoneyAmount(reimb, required = false, allowZero = true, fieldLabel = "Reimbursements")
+
+    val regBd = regHours.trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val otBd = otHours.trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+    val zeroTotalHoursError = if (regError == null && otError == null && regBd.add(otBd).compareTo(BigDecimal.ZERO) <= 0) {
+        "Enter at least some regular or overtime hours."
+    } else null
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Submit Timesheet") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(workDate, { workDate = it }, label = { Text("Date (yyyy-MM-dd)") }, singleLine = true)
-                OutlinedTextField(regHours, { regHours = it }, label = { Text("Regular hours") }, singleLine = true)
-                OutlinedTextField(otHours, { otHours = it }, label = { Text("Overtime hours") }, singleLine = true)
-                OutlinedTextField(breakMins, { breakMins = it }, label = { Text("Break minutes") }, singleLine = true)
-                OutlinedTextField(reimb, { reimb = it }, label = { Text("Reimbursements AUD") }, singleLine = true)
-                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") })
+                OutlinedTextField(
+                    value = workDate,
+                    onValueChange = { workDate = it },
+                    label = { Text("Date (YYYY-MM-DD) *") },
+                    isError = attemptedSubmit && dateError != null,
+                    supportingText = if (attemptedSubmit && dateError != null) { { Text(dateError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = regHours,
+                    onValueChange = { regHours = it },
+                    label = { Text("Regular hours *") },
+                    isError = attemptedSubmit && (regError != null || zeroTotalHoursError != null),
+                    supportingText = if (attemptedSubmit && (regError ?: zeroTotalHoursError) != null) {
+                        { Text(regError ?: zeroTotalHoursError.orEmpty()) }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = otHours,
+                    onValueChange = { otHours = it },
+                    label = { Text("Overtime hours") },
+                    isError = attemptedSubmit && otError != null,
+                    supportingText = if (attemptedSubmit && otError != null) { { Text(otError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = breakMins,
+                    onValueChange = { breakMins = it },
+                    label = { Text("Break minutes") },
+                    isError = attemptedSubmit && breakError != null,
+                    supportingText = if (attemptedSubmit && breakError != null) { { Text(breakError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reimb,
+                    onValueChange = { reimb = it },
+                    label = { Text("Reimbursements AUD") },
+                    isError = attemptedSubmit && reimbError != null,
+                    supportingText = if (attemptedSubmit && reimbError != null) { { Text(reimbError) } } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(onClick = {
-                val r = ((regHours.toDoubleOrNull() ?: 0.0) * 60).toInt()
-                val ot = ((otHours.toDoubleOrNull() ?: 0.0) * 60).toInt()
-                val b = breakMins.toIntOrNull() ?: 0
-                onSave(workDate, r, ot, b, reimb.trim(), notes.trim())
-            }) { Text("Submit") }
+            Button(
+                onClick = {
+                    attemptedSubmit = true
+                    val hasError = dateError != null || regError != null || otError != null ||
+                        breakError != null || reimbError != null || zeroTotalHoursError != null
+                    if (!submitted && !hasError) {
+                        submitted = true
+                        val sixty = BigDecimal("60")
+                        val r = regBd.multiply(sixty).setScale(0, RoundingMode.HALF_UP).toInt()
+                        val ot = otBd.multiply(sixty).setScale(0, RoundingMode.HALF_UP).toInt()
+                        val b = breakMins.trim().toIntOrNull() ?: 0
+                        val normalizedReimb = FormValidators.parseStrictMoney(reimb.ifBlank { "0" })?.toPlainString() ?: "0.00"
+                        onSave(workDate.trim(), r, ot, b, normalizedReimb, notes.trim())
+                    }
+                },
+                enabled = !submitted
+            ) { Text("Submit") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

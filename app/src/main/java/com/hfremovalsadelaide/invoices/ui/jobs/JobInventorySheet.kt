@@ -80,6 +80,7 @@ fun JobInventorySheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    @Suppress("DEPRECATION")
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedRoomId by remember { mutableStateOf<String?>(null) }
     var showAddRoom by remember { mutableStateOf(false) }
