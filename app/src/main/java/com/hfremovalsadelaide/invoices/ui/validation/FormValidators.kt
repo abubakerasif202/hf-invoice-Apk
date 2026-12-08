@@ -17,7 +17,8 @@ object FormValidators {
     private val EMAIL_REGEX = Regex(
         "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
     )
-    private val MONEY_REGEX = Regex("^\\d+(?:\\.\\d{1,2})?$")
+    private val PLAIN_MONEY_REGEX = Regex("^[0-9]+(?:\\.[0-9]{1,2})?$")
+    private val FORMATTED_MONEY_REGEX = Regex("^\\$?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]{1,2})?$")
     private val HOURS_REGEX = Regex("^\\d+(?:\\.\\d{1,2})?$")
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
     private val GST_DIVISOR_INCLUSIVE = BigDecimal("11")
@@ -85,7 +86,7 @@ object FormValidators {
 
     /**
      * Strict validation for user-entered AUD money fields.
-     * Enforces numeric format up to 2 decimal places without silently rounding invalid strings.
+     * Enforces valid optional currency formatting and up to 2 decimal places without silently rounding invalid strings.
      */
     fun validateMoneyAmount(
         raw: String,
@@ -94,14 +95,11 @@ object FormValidators {
         fieldLabel: String = "Amount",
         maxAmount: BigDecimal = BigDecimal("9999999.99")
     ): String? {
-        val cleaned = raw.trim().replace("$", "").replace(",", "")
-        if (cleaned.isEmpty()) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
             return if (required) "$fieldLabel is required." else null
         }
-        if (!MONEY_REGEX.matches(cleaned)) {
-            return "Enter a valid $fieldLabel (e.g. 420.50)."
-        }
-        val value = cleaned.toBigDecimalOrNull()
+        val value = parseStrictMoney(trimmed, allowFormatting = true)
             ?: return "Enter a valid $fieldLabel (e.g. 420.50)."
         if (!allowZero && value.compareTo(BigDecimal.ZERO) <= 0) {
             return "$fieldLabel must be greater than $0.00."
@@ -115,10 +113,17 @@ object FormValidators {
         return null
     }
 
-    fun parseStrictMoney(raw: String): BigDecimal? {
-        val cleaned = raw.trim().replace("$", "").replace(",", "")
-        if (!MONEY_REGEX.matches(cleaned)) return null
-        return cleaned.toBigDecimalOrNull()?.setScale(2, RoundingMode.HALF_UP)
+    /**
+     * Parses a strict AUD money string with up to 2 decimal places.
+     * When [allowFormatting] is true, optional leading '$' and valid thousands separators are accepted;
+     * malformed grouping (e.g. "1,23.45") or repeated symbols (e.g. "$$100") are rejected.
+     */
+    fun parseStrictMoney(raw: String, allowFormatting: Boolean = true): BigDecimal? {
+        val input = raw.trim()
+        val pattern = if (allowFormatting) FORMATTED_MONEY_REGEX else PLAIN_MONEY_REGEX
+        if (!pattern.matches(input)) return null
+        return input.removePrefix("$").replace(",", "").toBigDecimalOrNull()
+            ?.setScale(2, RoundingMode.HALF_UP)
     }
 
     fun validateHours(

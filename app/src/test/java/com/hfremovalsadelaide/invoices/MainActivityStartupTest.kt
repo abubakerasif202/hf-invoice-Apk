@@ -6,7 +6,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.hfremovalsadelaide.invoices.data.PreviewDemoRepository
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,10 +21,12 @@ class MainActivityStartupTest {
 
     @Test
     fun coldLaunchShowsBrandedSignInAndInteractivePreviewWalksAllModules() {
-        assertTrue("QA/debug builds must enable isolated preview fixtures", PreviewDemoRepository.isAvailable)
-
         // 1. Cold launch immediately renders BrandedSignInScreen (no empty dashboard flash)
         composeRule.onNodeWithTag("sign_in_card").assertIsDisplayed()
+        if (!PreviewDemoRepository.isAvailable) {
+            composeRule.onNodeWithTag("auth_enter_demo").assertDoesNotExist()
+            return
+        }
         composeRule.onNodeWithTag("auth_enter_demo").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 

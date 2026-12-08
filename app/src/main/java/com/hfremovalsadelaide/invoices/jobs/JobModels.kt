@@ -3,7 +3,8 @@ package com.hfremovalsadelaide.invoices.jobs
 import java.time.Instant
 
 enum class JobState(val server: String) {
-    SCHEDULED("scheduled"), IN_PROGRESS("in_progress"), PAUSED("paused"), COMPLETED("completed");
+    SCHEDULED("scheduled"), IN_PROGRESS("in_progress"), PAUSED("paused"),
+    AWAITING_COMPLETION("awaiting_completion"), COMPLETION_EXCEPTION("completion_exception"), COMPLETED("completed");
 
     companion object {
         fun from(value: String?) = entries.firstOrNull { it.server == value } ?: SCHEDULED
@@ -223,7 +224,8 @@ data class Job(
     /** Derived 13-step booking status from the server; absent for crew roles and older backends. */
     val lifecycle: BookingLifecycle? = null,
     /** Opaque server-issued grant identity captured with offline operations. */
-    val assignmentEpoch: String? = null
+    val assignmentEpoch: String? = null,
+    val mandatoryCompletion: Boolean = false
 ) {
     val effectiveStart: Instant? get() = appScheduledStart ?: scheduledStart
     val effectiveEnd: Instant? get() = appScheduledEnd ?: scheduledEnd
@@ -251,6 +253,10 @@ interface JobsGateway {
     suspend fun detail(id: String): JobsResult<Job>
     suspend fun sync(): JobsResult<String>
     suspend fun act(id: String, action: String): JobsResult<String>
+    suspend fun completionReview(id: String, action: String, data: org.json.JSONObject): JobsResult<org.json.JSONObject> =
+        JobsResult.Failure("Completion review is unavailable.")
+    suspend fun completionException(id: String, details: org.json.JSONObject): JobsResult<String> =
+        JobsResult.Failure("Completion exception is unavailable.")
     suspend fun correct(id: String, field: String, atIso: String, reason: String): JobsResult<String>
     suspend fun signoff(id: String, customerName: String, pngBase64: String): JobsResult<String>
     suspend fun signoff(
@@ -273,6 +279,17 @@ interface JobsGateway {
     suspend fun notificationPreferences(): JobsResult<Map<NotificationCategory, Boolean>>
     suspend fun savePreferences(prefs: Map<NotificationCategory, Boolean>): JobsResult<String>
     suspend fun saveInvoiceDraft(input: org.json.JSONObject, newCustomer: org.json.JSONObject?): JobsResult<String>
+
+    /**
+     * GET /api/manage: GST settings, customers and invoice records with server-calculated totals. Used to find an
+     * invoice already linked to a job before drafting another, and to confirm a save whose reply was lost.
+     */
+    suspend fun invoiceRecords(): JobsResult<org.json.JSONObject> =
+        JobsResult.Failure("Invoice records are not available.")
+
+    /** Saves changes to an existing DRAFT invoice (POST /api/manage `save` with its id). Never issues it. */
+    suspend fun updateInvoiceDraft(id: String, input: org.json.JSONObject): JobsResult<String> =
+        JobsResult.Failure("Updating a draft invoice is not available.")
 
     suspend fun assignJob(
         id: String,

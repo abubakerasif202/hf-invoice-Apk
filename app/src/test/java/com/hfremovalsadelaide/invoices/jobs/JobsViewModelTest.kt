@@ -55,7 +55,20 @@ class JobsViewModelTest {
         override suspend fun invoiceDraft(id: String) = draft
         override suspend fun notificationPreferences(): JobsResult<Map<NotificationCategory, Boolean>> = JobsResult.Success(NotificationCategory.entries.associateWith { true })
         override suspend fun savePreferences(prefs: Map<NotificationCategory, Boolean>): JobsResult<String> { calls += "prefs"; return JobsResult.Success("{}") }
-        override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> { calls += "saveDraft:${newCustomer?.optString("name")}"; return JobsResult.Success("{}") }
+        override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> {
+            calls += "saveDraft:${newCustomer?.optString("name")}"
+            val id = "inv-${saved.size + 1}"
+            saved[id] = JSONObject(input.toString()).put("customerId", "cust-1").put("number", "HF-TEST-$id")
+            return JobsResult.Success(JSONObject().put("id", id).toString())
+        }
+        val saved = linkedMapOf<String, JSONObject>()
+        override suspend fun invoiceRecords(): JobsResult<JSONObject> = JobsResult.Success(
+            JSONObject().put("config", JSONObject().put("gst", "unregistered"))
+                .put("customers", org.json.JSONArray())
+                .put("records", org.json.JSONArray(saved.map { (id, data) ->
+                    JSONObject().put("id", id).put("number", data.getString("number")).put("status", "Draft").put("data", data)
+                }))
+        )
     }
 
     private fun vm(f: Fake) = JobsViewModel(f, onSnapshot = {})
@@ -134,13 +147,39 @@ class JobsViewModelTest {
     }
 
     @Test
-    fun `invoice draft is reviewed first and only saved as a draft on confirmation`() = runTest(dispatcher) {
+    fun `invoice charges are reviewed first and only saved as a draft on confirmation`() = runTest(dispatcher) {
         val f = Fake(JobsResult.Success(snapshot(job(JobState.COMPLETED))))
-        f.draft = JobsResult.Success(JSONObject("""{"status":"draft","warnings":["Check rate"],"workingMinutes":270,"newCustomer":{"name":"Jane"},"input":{"days":[]}}"""))
+        f.draft = JobsResult.Success(JSONObject(
+            """{"status":"draft","jobId":"j1","warnings":["Check rate"],"workingMinutes":240,"newCustomer":{"name":"Jane"},
+            "input":{"customerId":"","job":"j1","serviceFrom":"2026-11-25","serviceTo":"2026-11-25","internal":"Created from job j1",
+            "days":[{"date":"2026-11-25","start":"09:00","finish":"13:00","breakMinutes":0,"increment":1,"hours":"","rate":"148","movers":2,"truck":"","callHours":"0","callFee":"0","tax":"none","note":""}],"items":[]}}"""
+        ))
         val v = vm(f); v.load(); advanceUntilIdle(); f.calls.clear()
         v.requestInvoiceDraft("j1"); advanceUntilIdle()
-        assertEquals(listOf("Check rate"), v.state.value.draft?.warnings); assertFalse(f.calls.any { it.startsWith("saveDraft") })
-        v.confirmInvoiceDraft(); advanceUntilIdle()
-        assertEquals("saveDraft:Jane", f.calls.first { it.startsWith("saveDraft") }); assertNull(v.state.value.draft)
+        val review = v.state.value.chargeReview
+        assertEquals(listOf("Check rate"), review?.review?.warnings); assertFalse(f.calls.any { it.startsWith("saveDraft") })
+        assertEquals("592.00", review?.preview?.total)
+
+        v.editChargeReview { it.updateSegment(0) { s -> s.copy(hoursOverride = "3") } }
+        assertTrue(v.state.value.chargeReview!!.unsavedChanges)
+        v.saveChargeReview(); advanceUntilIdle()
+
+        assertEquals("saveDraft:Jane", f.calls.first { it.startsWith("saveDraft") })
+        val saved = v.state.value.chargeReview!!
+        assertEquals(com.hfremovalsadelaide.invoices.charges.SavePhase.SAVED, saved.phase)
+        assertEquals("inv-1", saved.savedInvoice?.id); assertFalse(saved.unsavedChanges)
+        assertFalse(f.calls.any { it.contains("issue") })
+        v.dismissChargeReview(); assertNull(v.state.value.chargeReview)
+    }
+
+    @Test
+    fun `switching account clears an open charge review`() = runTest(dispatcher) {
+        val f = Fake(JobsResult.Success(snapshot(job(JobState.COMPLETED))))
+        f.draft = JobsResult.Success(JSONObject("""{"jobId":"j1","input":{"job":"j1","serviceFrom":"2026-11-25","days":[],"items":[{"description":"Wrapping","quantity":"1","rate":"200","tax":"none"}]}}"""))
+        val v = vm(f); v.load(); advanceUntilIdle()
+        v.requestInvoiceDraft("j1"); advanceUntilIdle()
+        assertNotNull(v.state.value.chargeReview)
+        v.resetAccountState()
+        assertNull(v.state.value.chargeReview)
     }
 }

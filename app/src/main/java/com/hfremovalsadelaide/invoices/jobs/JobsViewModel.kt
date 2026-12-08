@@ -2,6 +2,12 @@ package com.hfremovalsadelaide.invoices.jobs
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hfremovalsadelaide.invoices.charges.ChargeReview
+import com.hfremovalsadelaide.invoices.charges.ChargeReviewSession
+import com.hfremovalsadelaide.invoices.charges.DraftInvoiceService
+import com.hfremovalsadelaide.invoices.charges.DraftOpen
+import com.hfremovalsadelaide.invoices.charges.DraftSave
+import com.hfremovalsadelaide.invoices.charges.SavePhase
 import com.hfremovalsadelaide.invoices.offline.OfflineOpKind
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import kotlinx.coroutines.CancellationException
@@ -34,14 +40,13 @@ enum class JobStatusFilter(val label: String) {
     CANCELLED("Cancelled")
 }
 
-data class DraftReview(
+data class CompletionCertificateResult(
     val jobId: String,
-    val warnings: List<String>,
-    val workingMinutes: Int,
-    val customerName: String?,
-    val summary: List<Pair<String, String>>,
-    val input: JSONObject,
-    val newCustomer: JSONObject?
+    val recordId: String? = null,
+    val sha256: String? = null,
+    val certificateUrl: String? = null,
+    val googleReviewUrl: String? = null,
+    val pendingOfflineSync: Boolean = false
 )
 
 data class JobsUiState(
@@ -55,7 +60,12 @@ data class JobsUiState(
     val openJobId: String? = null,
     val busy: Boolean = false,
     val signoffJobId: String? = null,
-    val draft: DraftReview? = null,
+    val completionPreview: JSONObject? = null,
+    val completionResult: CompletionCertificateResult? = null,
+    val customerHandoverLocked: Boolean = false,
+    val pendingCompletionJobIds: Set<String> = emptySet(),
+    /** The completed job's charges under review before a draft invoice is saved. */
+    val chargeReview: ChargeReviewSession? = null,
     val preferences: Map<NotificationCategory, Boolean> = NotificationCategory.entries.associateWith { true },
     val isFromOfflineCache: Boolean = false,
     val inventory: JobInventoryState? = null,
@@ -102,7 +112,10 @@ class JobsViewModel(
     private val cacheWrite: (String) -> Unit = {},
     private val isNetworkAvailable: () -> Boolean = { true },
     private val scheduleOfflineSync: () -> Unit = {},
-    private val onAuthorizedSnapshot: (JobsSnapshot) -> Unit = {}
+    private val onAuthorizedSnapshot: (JobsSnapshot) -> Unit = {},
+    private val draftInvoices: DraftInvoiceService = DraftInvoiceService(gateway),
+    private val previewCacheRead: (jobId: String) -> String? = { null },
+    private val previewCacheWrite: (jobId: String, raw: String) -> Unit = { _, _ -> }
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(JobsUiState())
@@ -206,7 +219,7 @@ class JobsViewModel(
             is JobsResult.Success -> {
                 refresh()
                 refreshJobDetail(jobId)
-                if (action == "finish") _state.update { it.copy(signoffJobId = jobId) }
+                if (action == "finish" || action == "service_finish") openSignoff(jobId)
             }
             is JobsResult.Failure -> {
                 if (syncQueue != null && action in OFFLINE_SAFE_ACTIONS && isConnectionError(r.message)) {
@@ -229,6 +242,10 @@ class JobsViewModel(
             assignmentEpoch = job?.assignmentEpoch
         )
         scheduleOfflineSync()
+        if (action == "service_finish") {
+            say("Physical finish pending synchronisation. The job is not completed.")
+            return
+        }
         val nextState = when (action) {
             "start", "resume" -> JobState.IN_PROGRESS
             "pause" -> JobState.PAUSED
@@ -591,57 +608,228 @@ class JobsViewModel(
         report(r, "Sign-off skipped. The job is completed but not customer-signed.")
     }
 
-    fun openSignoff(jobId: String) = _state.update { it.copy(signoffJobId = jobId) }
-    fun dismissSignoff() = _state.update { it.copy(signoffJobId = null) }
+    fun openSignoff(jobId: String) {
+        val cachedPreview = previewCacheRead(jobId)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+        _state.update {
+            it.copy(
+                signoffJobId = jobId,
+                completionPreview = cachedPreview,
+                completionResult = null,
+                customerHandoverLocked = false,
+                pendingCompletionJobIds = syncQueue?.pendingCompletionJobIds().orEmpty()
+            )
+        }
+    }
 
-    fun requestInvoiceDraft(jobId: String) = guarded {
-        when (val r = gateway.invoiceDraft(jobId)) {
+    fun dismissSignoff() = _state.update {
+        it.copy(
+            signoffJobId = null,
+            completionPreview = null,
+            completionResult = null,
+            customerHandoverLocked = false,
+            pendingCompletionJobIds = syncQueue?.pendingCompletionJobIds().orEmpty()
+        )
+    }
+
+    fun clearCompletionPreview() = _state.update { it.copy(completionPreview = null) }
+
+    fun setCustomerHandoverLocked(locked: Boolean) = _state.update {
+        it.copy(customerHandoverLocked = locked)
+    }
+
+    fun refreshPendingCompletionState() = _state.update {
+        it.copy(pendingCompletionJobIds = syncQueue?.pendingCompletionJobIds().orEmpty())
+    }
+
+    fun previewCompletion(jobId: String, review: JSONObject) = guarded {
+        if (!isNetworkAvailable()) {
+            val cached = previewCacheRead(jobId)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+            if (cached != null) {
+                _state.update { it.copy(completionPreview = cached) }
+                say("Offline mode: displaying last verified charge snapshot for customer review.")
+                return@guarded
+            }
+        }
+        when (val result = gateway.completionReview(jobId, "preview", review)) {
             is JobsResult.Success -> {
-                val o = r.value
-                val day = o.optJSONObject("input")?.optJSONArray("days")?.optJSONObject(0)
-                val inp = o.optJSONObject("input") ?: JSONObject()
-                val summary = buildList {
-                    add("Service date" to inp.optString("serviceFrom"))
-                    add("Pickup" to inp.optString("pickup").ifBlank { "-" })
-                    add("Delivery" to inp.optString("delivery").ifBlank { "-" })
-                    if (day != null) {
-                        add("Recorded" to "${day.optString("start")} to ${day.optString("finish")}")
-                        add("Break" to "${day.optInt("breakMinutes")} min")
-                        add("Hourly rate" to "$" + day.optString("rate"))
-                        add("Movers" to day.optInt("movers").toString())
-                    }
-                }
-                val warnings = o.optJSONArray("warnings")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
-                _state.update {
-                    it.copy(
-                        draft = DraftReview(
-                            jobId,
-                            warnings,
-                            o.optInt("workingMinutes"),
-                            o.optJSONObject("newCustomer")?.optString("name"),
-                            summary,
-                            inp,
-                            o.optJSONObject("newCustomer")
-                        )
-                    )
+                previewCacheWrite(jobId, result.value.toString())
+                _state.update { it.copy(completionPreview = result.value) }
+            }
+            is JobsResult.Failure -> {
+                val cached = if (isConnectionError(result.message)) {
+                    previewCacheRead(jobId)?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+                } else null
+                if (cached != null) {
+                    _state.update { it.copy(completionPreview = cached) }
+                    say("Connection unavailable: using last verified charge snapshot for offline handover.")
+                } else {
+                    say(result.message)
                 }
             }
-            is JobsResult.Failure -> _state.update { it.copy(message = r.message) }
             JobsResult.AuthRequired -> _state.update { it.copy(authRequired = true) }
         }
     }
 
-    /** Saves a DRAFT only. Invoices are never issued from here. */
-    fun confirmInvoiceDraft() {
-        val draft = _state.value.draft ?: return
-        guarded {
-            val r = gateway.saveInvoiceDraft(draft.input, draft.newCustomer)
-            if (r is JobsResult.Success) _state.update { it.copy(draft = null) }
-            report(r, "Draft invoice saved. Review and issue it from Invoices.")
+    fun submitOnsiteCompletion(jobId: String, payload: JSONObject) = guarded {
+        val requestId = payload.optString("requestId").ifBlank {
+            UUID.randomUUID().toString().also { payload.put("requestId", it) }
+        }
+        val queue = syncQueue
+        fun queueHandover() {
+            val job = _state.value.snapshot?.jobs?.firstOrNull { it.id == jobId }
+            requireNotNull(queue).enqueue(
+                kind = OfflineOpKind.COMPLETION_HANDOVER,
+                jobId = jobId,
+                label = "${job?.title?.take(24).orEmpty().ifBlank { "Job" }} · Customer handover",
+                payload = JSONObject(payload.toString()),
+                idempotencyKey = requestId,
+                assignmentEpoch = job?.assignmentEpoch
+            )
+            scheduleOfflineSync()
+            _state.update {
+                it.copy(
+                    completionResult = CompletionCertificateResult(
+                        jobId = jobId,
+                        pendingOfflineSync = true
+                    ),
+                    pendingCompletionJobIds = queue.pendingCompletionJobIds()
+                )
+            }
+            say("Pending Synchronisation: signed handover encrypted locally. Job will mark completed after server verification.")
+        }
+        if (queue != null && !isNetworkAvailable()) {
+            queueHandover()
+            return@guarded
+        }
+        when (val result = gateway.completionReview(jobId, "complete_onsite", payload)) {
+            is JobsResult.Success -> {
+                val data = result.value
+                val cert = CompletionCertificateResult(
+                    jobId = jobId,
+                    recordId = data.optString("id").takeIf { it.isNotBlank() },
+                    sha256 = data.optString("sha256").takeIf { it.isNotBlank() },
+                    certificateUrl = data.optString("certificateUrl").takeIf { it.isNotBlank() },
+                    googleReviewUrl = data.optString("googleReviewUrl").takeIf { it.isNotBlank() && it != "null" },
+                    pendingOfflineSync = false
+                )
+                _state.update {
+                    it.copy(
+                        completionResult = cert,
+                        pendingCompletionJobIds = syncQueue?.pendingCompletionJobIds().orEmpty()
+                    )
+                }
+                refresh()
+                refreshJobDetail(jobId)
+                say("Job completed and signed certificate verified.")
+            }
+            is JobsResult.Failure -> {
+                if (queue != null && isConnectionError(result.message)) {
+                    queueHandover()
+                } else {
+                    say(result.message)
+                }
+            }
+            JobsResult.AuthRequired -> _state.update { it.copy(authRequired = true) }
         }
     }
 
-    fun dismissDraft() = _state.update { it.copy(draft = null) }
+    fun submitCompletionWitness(jobId: String, review: JSONObject, signature: String) = guarded {
+        val hash = _state.value.completionPreview?.optString("hash").orEmpty()
+        if (hash.isBlank()) return@guarded
+        val requestId = UUID.randomUUID().toString()
+        val payload = JSONObject().put("review", review).put("reviewHash", hash)
+            .put("staffSignature", signature).put("requestId", requestId)
+        val queue = syncQueue
+        fun queueWitness() {
+            val job = _state.value.snapshot?.jobs?.firstOrNull { it.id == jobId }
+            requireNotNull(queue).enqueue(
+                kind = OfflineOpKind.COMPLETION_WITNESS,
+                jobId = jobId,
+                label = "Completion witness",
+                payload = payload,
+                idempotencyKey = requestId,
+                assignmentEpoch = job?.assignmentEpoch
+            )
+            scheduleOfflineSync()
+            dismissSignoff()
+            say("Witness signature pending synchronisation. Customer sign-off and job completion remain pending.")
+        }
+        if (queue != null && !isNetworkAvailable()) {
+            queueWitness()
+            return@guarded
+        }
+        when (val result = gateway.completionReview(jobId, "submit", payload)) {
+            is JobsResult.Success -> {
+                dismissSignoff()
+                say("Witness signature saved. Ask the customer to review and sign using their secure job link.")
+            }
+            is JobsResult.Failure -> {
+                if (queue != null && isConnectionError(result.message)) queueWitness() else say(result.message)
+            }
+            JobsResult.AuthRequired -> _state.update { it.copy(authRequired = true) }
+        }
+    }
+
+    fun requestCompletionException(jobId: String, details: JSONObject) = guarded {
+        when (val result = gateway.completionException(jobId, details)) {
+            is JobsResult.Success -> {
+                dismissSignoff()
+                refresh()
+                refreshJobDetail(jobId)
+                say("Completion exception is awaiting management approval.")
+            }
+            is JobsResult.Failure -> say(result.message)
+            JobsResult.AuthRequired -> _state.update { it.copy(authRequired = true) }
+        }
+    }
+
+    /**
+     * Opens the charge review for a completed job. The server is checked first: a draft already saved for the job
+     * is reopened with its breakdown, and a job that is already invoiced is refused rather than drafted twice.
+     */
+    fun requestInvoiceDraft(jobId: String) = guarded {
+        val reference = _state.value.snapshot?.jobs?.firstOrNull { it.id == jobId }?.reference
+        when (val opened = draftInvoices.open(jobId, reference)) {
+            is DraftOpen.Ready -> _state.update { it.copy(chargeReview = opened.session) }
+            is DraftOpen.Blocked -> say(opened.message)
+            is DraftOpen.Failed -> say(opened.message)
+            DraftOpen.AuthRequired -> _state.update { it.copy(authRequired = true) }
+        }
+    }
+
+    /** Applies an edit to the review. Edits are locked while a save is running or its outcome is unknown. */
+    fun editChargeReview(edit: (ChargeReview) -> ChargeReview) = _state.update { s ->
+        val session = s.chargeReview ?: return@update s
+        if (session.phase == SavePhase.SAVING || session.phase == SavePhase.UNKNOWN) return@update s
+        val review = edit(session.review)
+        if (review == session.review) return@update s
+        s.copy(chargeReview = session.copy(review = review, unsavedChanges = true, error = null, notice = null, discrepancy = null))
+    }
+
+    /** Saves a DRAFT only. Invoices are never issued or sent from here, and a retry never creates a second draft. */
+    fun saveChargeReview() {
+        val session = _state.value.chargeReview ?: return
+        if (session.phase == SavePhase.SAVING) return
+        guarded {
+            _state.update { it.copy(chargeReview = session.copy(phase = SavePhase.SAVING, error = null)) }
+            val outcome = draftInvoices.save(session)
+            val next = when (outcome) {
+                is DraftSave.Saved -> outcome.session.copy(error = null, unsavedChanges = false)
+                is DraftSave.Rejected -> outcome.session.copy(error = outcome.message)
+                is DraftSave.NotSaved -> outcome.session.copy(error = outcome.message)
+                is DraftSave.Unknown -> outcome.session.copy(error = outcome.message)
+                is DraftSave.AuthRequired -> outcome.session
+            }
+            _state.update {
+                it.copy(chargeReview = it.chargeReview?.let { next }, authRequired = it.authRequired || outcome is DraftSave.AuthRequired)
+            }
+            if (outcome is DraftSave.Saved) refresh()
+        }
+    }
+
+    fun dismissChargeReview() = _state.update {
+        if (it.chargeReview?.phase == SavePhase.SAVING) it else it.copy(chargeReview = null)
+    }
 
     fun loadPreferences() {
         viewModelScope.launch {
@@ -704,6 +892,6 @@ class JobsViewModel(
     }
 
     companion object {
-        private val OFFLINE_SAFE_ACTIONS = setOf("start", "pause", "resume", "finish", "wait_start", "wait_end", "travelling", "arrived")
+        private val OFFLINE_SAFE_ACTIONS = setOf("start", "pause", "resume", "finish", "service_finish", "wait_start", "wait_end", "travelling", "arrived")
     }
 }

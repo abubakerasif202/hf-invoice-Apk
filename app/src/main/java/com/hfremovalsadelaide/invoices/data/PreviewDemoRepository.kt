@@ -38,7 +38,7 @@ import java.util.UUID
 /**
  * Isolated in-memory demonstration repository for debug/QA builds ONLY.
  *
- * Strictly gated by [BuildConfig.DEBUG] so production release builds can never activate it.
+ * Available only in the separate, offline QA application.
  * Contains only synthetic Adelaide demonstration records (non-routable `.invalid` addresses and
  * fictional contacts), never writes to production endpoints, never sends emails, never modifies
  * Google Calendar events, and never records real financial transactions.
@@ -46,7 +46,7 @@ import java.util.UUID
 object PreviewDemoRepository {
 
     val isAvailable: Boolean
-        get() = BuildConfig.DEBUG
+        get() = BuildConfig.BUILD_TYPE == "qa"
 
     private val adelaideZone = JobFormat.zone
 
@@ -67,6 +67,7 @@ object PreviewDemoRepository {
             "jobs.write",
             "invoices.read",
             "invoices.manage",
+            "invoice.draft",
             "crm.read",
             "crm.manage",
             "fleet.read",
@@ -933,21 +934,65 @@ object PreviewDemoRepository {
                     "input",
                     JSONObject()
                         .put("serviceFrom", job.serviceDate ?: today().toString())
+                        .put("serviceTo", job.serviceDate ?: today().toString())
+                        .put("job", job.id)
+                        .put("customerId", "")
+                        .put("internal", "Created from job ${job.id}")
                         .put("pickup", job.pickup.orEmpty())
                         .put("delivery", job.destination.orEmpty())
                         .put(
                             "days",
                             JSONArray().put(
                                 JSONObject()
+                                    .put("date", job.serviceDate ?: today().toString())
                                     .put("start", "08:00")
                                     .put("finish", "12:00")
                                     .put("breakMinutes", job.breakMinutes)
+                                    .put("increment", 1)
+                                    .put("hours", "")
                                     .put("rate", "198.00")
                                     .put("movers", job.crewSize ?: 2)
+                                    .put("truck", job.truck.orEmpty())
+                                    .put("callHours", "0")
+                                    .put("callFee", "0")
+                                    .put("tax", "none")
+                                    .put("note", "")
                             )
                         )
+                        .put("items", JSONArray())
                 )
+                .put("newCustomer", JSONObject().put("name", job.customerName ?: "Demo Customer").put("phone", job.customerPhone.orEmpty()))
+                .put("jobId", job.id)
             return JobsResult.Success(payload)
+        }
+
+        /** Demo-only draft invoices, kept in memory and totalled with the same maths the server uses. */
+        private val demoDrafts = linkedMapOf<String, JSONObject>()
+
+        override suspend fun invoiceRecords(): JobsResult<JSONObject> {
+            val records = JSONArray()
+            demoDrafts.forEach { (id, data) ->
+                val review = com.hfremovalsadelaide.invoices.charges.ChargeReviewJson
+                    .fromSavedRecord(JSONObject().put("data", data), emptyMap())
+                val b = com.hfremovalsadelaide.invoices.charges.ChargeBreakdown
+                    .of(review, com.hfremovalsadelaide.invoices.charges.GstRegistration.UNREGISTERED)
+                records.put(
+                    JSONObject().put("id", id).put("number", data.optString("number")).put("status", "Draft").put("data", data)
+                        .put("totals", JSONObject().put("subtotal", b.subtotal).put("gst", b.gst).put("total", b.total).put("paid", "0.00").put("balance", b.total))
+                )
+            }
+            return JobsResult.Success(
+                JSONObject()
+                    .put("config", JSONObject().put("gst", "unregistered").put("defaultTax", "none"))
+                    .put("customers", JSONArray())
+                    .put("records", records)
+            )
+        }
+
+        override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> {
+            val old = demoDrafts[id] ?: return JobsResult.Failure("Invoice not found.")
+            demoDrafts[id] = JSONObject(input.toString()).put("number", old.optString("number")).put("customerId", old.optString("customerId"))
+            return JobsResult.Success(JSONObject().put("id", id).toString())
         }
 
         override suspend fun notificationPreferences(): JobsResult<Map<NotificationCategory, Boolean>> =
@@ -958,8 +1003,12 @@ object PreviewDemoRepository {
             return JobsResult.Success("ok")
         }
 
-        override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> =
-            JobsResult.Success("demo-draft-${UUID.randomUUID().toString().take(6)}")
+        override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> {
+            val id = "demo-draft-${UUID.randomUUID().toString().take(6)}"
+            val customerId = input.optString("customerId").ifBlank { "demo-customer-${demoDrafts.size + 1}" }
+            demoDrafts[id] = JSONObject(input.toString()).put("number", "DEMO-INV-${100 + demoDrafts.size}").put("customerId", customerId)
+            return JobsResult.Success(JSONObject().put("id", id).toString())
+        }
 
         override suspend fun assignJob(
             id: String,
@@ -1349,7 +1398,7 @@ class SwitchableJobsGateway(
     private val demo: JobsGateway,
     private val isDemoActive: () -> Boolean
 ) : JobsGateway {
-    private fun active(): JobsGateway = if (BuildConfig.DEBUG && isDemoActive()) demo else live
+    private fun active(): JobsGateway = if (PreviewDemoRepository.isAvailable && isDemoActive()) demo else live
 
     override suspend fun snapshot(): JobsResult<JobsSnapshot> = active().snapshot()
     override suspend fun detail(id: String): JobsResult<Job> = active().detail(id)
@@ -1366,6 +1415,8 @@ class SwitchableJobsGateway(
     override suspend fun notificationPreferences(): JobsResult<Map<NotificationCategory, Boolean>> = active().notificationPreferences()
     override suspend fun savePreferences(prefs: Map<NotificationCategory, Boolean>): JobsResult<String> = active().savePreferences(prefs)
     override suspend fun saveInvoiceDraft(input: JSONObject, newCustomer: JSONObject?): JobsResult<String> = active().saveInvoiceDraft(input, newCustomer)
+    override suspend fun invoiceRecords(): JobsResult<JSONObject> = active().invoiceRecords()
+    override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> = active().updateInvoiceDraft(id, input)
     override suspend fun assignJob(id: String, staffAssignments: List<Triple<String?, String, String>>, vehicleId: String?, truck: String?, travelNotes: String, dispatchNotes: String, overrideReason: String?): JobsResult<String> =
         active().assignJob(id, staffAssignments, vehicleId, truck, travelNotes, dispatchNotes, overrideReason)
     override suspend fun rescheduleJob(id: String, startIso: String, endIso: String, reason: String, overrideReason: String?): JobsResult<String> =
@@ -1398,7 +1449,7 @@ class SwitchableInvoiceRepository(
     private val demo: InvoiceApiRepository,
     private val isDemoActive: () -> Boolean
 ) : InvoiceApiRepository() {
-    private fun active(): InvoiceApiRepository = if (BuildConfig.DEBUG && isDemoActive()) demo else live
+    private fun active(): InvoiceApiRepository = if (PreviewDemoRepository.isAvailable && isDemoActive()) demo else live
 
     override suspend fun fetchInvoices(): InvoiceRepositoryResult<InvoicesSnapshot> = active().fetchInvoices()
     override suspend fun createInvoice(request: CreateInvoiceRequest, config: WorkspaceCompanyConfig): InvoiceRepositoryResult<String> =

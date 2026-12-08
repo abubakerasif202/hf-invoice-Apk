@@ -7,8 +7,13 @@ import com.hfremovalsadelaide.invoices.offline.EncryptedStore
 import com.hfremovalsadelaide.invoices.offline.OfflineSyncQueue
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 enum class UserRole(val serverKey: String, val displayLabel: String) {
     OWNER("owner", "Owner"),
@@ -105,6 +110,7 @@ class AuthRepository(
         }
         if (res is ApiResult.Success) {
             rememberUser(res.data)
+            storeUnlockVerifier(res.data.id, password)
         }
         return res
     }
@@ -118,6 +124,7 @@ class AuthRepository(
         }
         if (res is ApiResult.Success) {
             rememberUser(res.data)
+            storeUnlockVerifier(res.data.id, password)
         }
         return res
     }
@@ -131,8 +138,41 @@ class AuthRepository(
         }
         if (res is ApiResult.Success) {
             rememberUser(res.data)
+            storeUnlockVerifier(res.data.id, password)
         }
         return res
+    }
+
+    fun verifyLocalUnlockPassword(accountId: String, password: String): Boolean {
+        val raw = store.readText(unlockKey(accountId)) ?: return false
+        return runCatching {
+            val obj = JSONObject(raw)
+            val salt = Base64.decode(obj.getString("salt"), Base64.NO_WRAP)
+            val expected = Base64.decode(obj.getString("hash"), Base64.NO_WRAP)
+            val derived = pbkdf2(password, salt)
+            MessageDigest.isEqual(expected, derived)
+        }.getOrDefault(false)
+    }
+
+    private fun storeUnlockVerifier(accountId: String, password: String) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val hash = pbkdf2(password, salt)
+        store.writeText(
+            unlockKey(accountId),
+            JSONObject()
+                .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+                .put("hash", Base64.encodeToString(hash, Base64.NO_WRAP))
+                .toString()
+        )
+    }
+
+    private fun pbkdf2(password: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(password.toCharArray(), salt, 65_536, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     suspend fun resetPassword(token: String, newPassword: String): ApiResult<Boolean> =
@@ -158,6 +198,7 @@ class AuthRepository(
         onAccountChanged(departingAccount)
         departingAccount?.let {
             store.delete(snapshotKey(it))
+            store.delete(unlockKey(it))
             if (explicitLogout) QuoteDraftStore(store).clearDraft(it)
         }
     }
@@ -166,6 +207,7 @@ class AuthRepository(
         private const val KEY_USER = "session_user"
 
         internal fun snapshotKey(id: String) = "jobs_snapshot_cache_$id"
+        internal fun unlockKey(id: String) = "staff_unlock_verifier_$id"
 
         internal fun readCachedUser(store: EncryptedStore): SessionUser? {
             val raw = store.readText(KEY_USER) ?: return null

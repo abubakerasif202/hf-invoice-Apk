@@ -3,6 +3,11 @@ package com.hfremovalsadelaide.invoices.jobs
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -80,13 +85,17 @@ abstract class JobsFlowBase {
         rule.onNodeWithTag("job_pause_resume").performScrollTo().performClick()
     }
 
-    private fun openFixture(fake: FakeJobsGateway) {
-        launch(fake)
+    private fun openFixture(fake: FakeJobsGateway): JobsViewModel {
+        val vm = launch(fake)
+        // The agenda hides old bookings unless its selected date is moved back.
+        vm.selectDate(JobFormat.datesCovered(FakeJobsGateway.fixture()).first())
+        rule.waitUntil(5_000) { vm.state.value.snapshot != null }
         waitForTag("jobs_list")
         // The list is lazy: scroll to the booking the way a user would before tapping it.
         rule.onNodeWithTag("jobs_list").performScrollToNode(hasTestTag("job_card_fixture-1"))
         rule.onNodeWithTag("job_card_fixture-1").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Scheduled (from calendar)").fetchSemanticsNodes().isNotEmpty() }
+        return vm
     }
 
     @Test
@@ -194,11 +203,14 @@ abstract class JobsFlowBase {
         assertEquals("Customer Unavailable", fake.lastSkipReason)
     }
 
+    /** Scrolls the charge review list until the tagged node is composed, then returns it. */
+    private fun reviewItem(tag: String) = rule.onNodeWithTag("charge_review_list").performScrollToNode(hasTestTag(tag)).let { rule.onNodeWithTag(tag) }
+
     @Test
     fun completedJobCanRequestPdfAndOnlyASavedDraftInvoice() {
         val photo = JobPhotoMeta("synthetic", "after", null, "Fixture photo", "image/png", "2026-11-24T01:00:00Z")
         val fake = FakeJobsGateway(listOf(FakeJobsGateway.fixture(JobState.IN_PROGRESS).copy(photos = listOf(photo))))
-        openFixture(fake)
+        val vm = openFixture(fake)
         finishJob()
         waitForTag("signoff_later")
         rule.onNodeWithTag("signoff_later").performScrollTo().performClick()
@@ -207,13 +219,29 @@ abstract class JobsFlowBase {
         assertEquals(listOf("fixture-1" to false), pdfRequests)
         rule.onNodeWithText("Completion PDF with photos").performScrollTo().performClick()
         assertEquals(listOf("fixture-1" to false, "fixture-1" to true), pdfRequests)
-        rule.onNodeWithTag("job_create_invoice").performClick()
-        waitForTag("draft_confirm")
-        rule.onNodeWithText("Review draft invoice").assertExists()
+        rule.onNodeWithTag("job_create_invoice").performScrollTo().performClick()
+        waitForTag("charge_save")
+        rule.onNodeWithText("Review charges").assertExists()
         rule.onNode(hasText("No matching truck package", substring = true)).assertExists()
         assertTrue("reviewing must not save anything", fake.savedDrafts.isEmpty())
-        rule.onNodeWithTag("draft_confirm").performClick()
+
+        // Scenario 2: 10:00-19:00 with four movers until 16:30 and two movers after.
+        reviewItem("charge_rate_0").performTextReplacement("238")
+        reviewItem("charge_split_0").performClick()
+        waitForTag("split_at")
+        rule.onNodeWithTag("split_at").performTextInput("16:30")
+        rule.onNodeWithTag("split_movers").performTextInput("2")
+        rule.onNodeWithTag("split_rate").performTextInput("148")
+        rule.onNodeWithTag("split_confirm").performClick()
+        reviewItem("charge_segment_hours_0").assertTextContains("6.5 hours", substring = true)
+        reviewItem("charge_segment_hours_1").assertTextContains("2.5 hours", substring = true)
+        rule.onNodeWithTag("charge_total").assertTextEquals("$1917.00")
+
+        rule.onNodeWithTag("charge_save").performClick()
         rule.waitUntil(5_000) { fake.savedDrafts.size == 1 }
+        rule.waitUntil(5_000) { vm.state.value.chargeReview?.savedInvoice?.totals != null }
+        reviewItem("charge_server_total").assertIsDisplayed()
+        assertEquals(2, fake.savedDrafts.single().getJSONArray("days").length())
         assertFalse(fake.calls.any { it.contains("issue") })
     }
 }

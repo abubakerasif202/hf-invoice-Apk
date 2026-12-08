@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hfremovalsadelaide.invoices.jobs.BookingCancel
-import com.hfremovalsadelaide.invoices.jobs.DraftReview
 import com.hfremovalsadelaide.invoices.jobs.Job
 import com.hfremovalsadelaide.invoices.jobs.LifecycleStatus
 import com.hfremovalsadelaide.invoices.jobs.JobFormat
@@ -75,15 +74,12 @@ import java.util.TimerTask
 fun JobDetailScreen(
     job: Job,
     busy: Boolean,
-    draft: DraftReview?,
     onBack: () -> Unit,
     onAct: (String) -> Unit,
     onCorrect: (field: String, atIso: String, reason: String) -> Unit,
     onOpenSignoff: () -> Unit,
     onDownloadCompletionPdf: (includePhotos: Boolean) -> Unit,
     onCreateInvoice: () -> Unit,
-    onConfirmDraft: () -> Unit,
-    onDismissDraft: () -> Unit,
     permissions: Set<String>,
     canDispatch: Boolean = false,
     onOpenAssign: () -> Unit = {},
@@ -96,6 +92,7 @@ fun JobDetailScreen(
     onCancelBooking: (reason: String) -> Unit = {},
     onDownloadJobSheetPdf: () -> Unit = {},
     currentStaffId: String? = null,
+    pendingCompletionSync: Boolean = false,
     onRespondAssignment: (decision: String, note: String) -> Unit = { _, _ -> },
     onApproveAssignment: (staffId: String?, assignee: String, decision: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
@@ -160,6 +157,9 @@ fun JobDetailScreen(
             }
             if (job.bookingStatus != com.hfremovalsadelaide.invoices.jobs.BookingStatus.CONFIRMED) {
                 Banner("Booking details are not marked confirmed. Check with the customer before relying on them.", false)
+            }
+            if (pendingCompletionSync) {
+                Banner("Pending Synchronisation: signed customer handover is encrypted on this device and awaiting server verification.", false)
             }
             if (job.missingInfo.isNotEmpty()) {
                 Banner("Missing dispatch details: ${job.missingInfo.joinToString()}", false)
@@ -367,7 +367,7 @@ fun JobDetailScreen(
             text = { Text("The finish time is recorded now. The scheduled times are not changed.") },
             confirmButton = {
                 Button(
-                    onClick = { confirmFinish = false; onAct("finish") },
+                    onClick = { confirmFinish = false; onAct(if (job.mandatoryCompletion) "service_finish" else "finish") },
                     modifier = Modifier.testTag("job_finish_confirm"),
                     colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = PureWhite)
                 ) { Text("Finish Job") }
@@ -409,7 +409,6 @@ fun JobDetailScreen(
             onConfirm = { reason -> cancellingBooking = false; onCancelBooking(reason) }
         )
     }
-    draft?.let { InvoiceDraftDialog(it, busy, onConfirmDraft, onDismissDraft) }
 }
 
 /** A reason is required; the calendar event is not changed (calendar access is read-only). */
@@ -636,6 +635,22 @@ private fun ActionArea(
                     Text("Finish Job", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
             }
+            job.state == JobState.AWAITING_COMPLETION || job.state == JobState.COMPLETION_EXCEPTION -> {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                    Text(
+                        if (job.state == JobState.COMPLETION_EXCEPTION) "Awaiting management approval."
+                        else "Working time is recorded. Customer acceptance is still required in the secure completion form.",
+                        Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                if (job.state == JobState.AWAITING_COMPLETION && "jobs.signoff" in permissions) {
+                    Button(onClick = onOpenSignoff, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Prepare customer completion")
+                    }
+                }
+            }
             job.state == JobState.COMPLETED -> {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                     Text(
@@ -663,7 +678,7 @@ private fun ActionArea(
                     }
                 }
                 if ("invoice.draft" in permissions && "invoices.manage" in permissions) {
-                    OutlinedButton(onClick = onInvoice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("job_create_invoice")) { Text("Create Invoice From Job") }
+                    OutlinedButton(onClick = onInvoice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("job_create_invoice")) { Text("Review charges & draft invoice") }
                 }
             }
         }
@@ -796,25 +811,6 @@ private fun CorrectionDialog(job: Job, onDismiss: () -> Unit, onSubmit: (String,
             }
         },
         confirmButton = { Button(onClick = { onSubmit(field, parsed!!.toString(), reason) }, enabled = parsed != null && reason.isNotBlank()) { Text("Save correction") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
-@Composable
-private fun InvoiceDraftDialog(draft: DraftReview, busy: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Review draft invoice") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Customer: ${draft.customerName ?: "Not provided. Add one before issuing."}", fontWeight = FontWeight.SemiBold)
-                Text("Working time recorded: ${JobFormat.duration(draft.workingMinutes)}")
-                draft.summary.forEach { (k, v) -> Text("$k: $v", style = MaterialTheme.typography.bodyMedium) }
-                draft.warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                Text("This saves a draft only. Nothing is issued or sent, and customer sign-off does not approve any extra charges.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        confirmButton = { Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.testTag("draft_confirm")) { Text("Save as draft") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

@@ -171,6 +171,7 @@ object JobsApi : JobsGateway {
             waitActive = actual.optBoolean("waitActive", false),
             updatedAt = o.str("updatedAt"),
             assignmentEpoch = o.str("assignmentEpoch"),
+            mandatoryCompletion = o.optBoolean("mandatoryCompletion", false),
             crewEvents = crewEvents,
             timeline = timeline,
             conditionReports = conditionReports,
@@ -209,6 +210,16 @@ object JobsApi : JobsGateway {
     override suspend fun sync(): JobsResult<String> = call("POST", "/api/jobs", JSONObject().put("action", "sync")) { JobsResult.Success(it) }
     override suspend fun act(id: String, action: String): JobsResult<String> =
         call("POST", "/api/jobs/$id", JSONObject().put("action", action)) { JobsResult.Success(it) }
+
+    override suspend fun completionReview(id: String, action: String, data: JSONObject): JobsResult<JSONObject> =
+        call("POST", "/api/jobs/$id/completion-review", JSONObject().put("action", action).put("data", data)) {
+            JobsResult.Success(JSONObject(it))
+        }
+
+    override suspend fun completionException(id: String, details: JSONObject): JobsResult<String> =
+        call("POST", "/api/jobs/$id/completion-exception", JSONObject().put("action", "request").put("details", details)) {
+            JobsResult.Success(it)
+        }
 
     override suspend fun correct(id: String, field: String, atIso: String, reason: String): JobsResult<String> =
         call("POST", "/api/jobs/$id", JSONObject().put("action", "correct").put("field", field).put("at", atIso).put("reason", reason)) { JobsResult.Success(it) }
@@ -274,6 +285,12 @@ object JobsApi : JobsGateway {
         if (!data.has("customerId")) data.put("customerId", "")
         return call("POST", "/api/manage", JSONObject().put("action", "save").put("id", "").put("data", data)) { JobsResult.Success(it) }
     }
+
+    override suspend fun invoiceRecords(): JobsResult<JSONObject> =
+        call("GET", "/api/manage", null) { JobsResult.Success(JSONObject(it)) }
+
+    override suspend fun updateInvoiceDraft(id: String, input: JSONObject): JobsResult<String> =
+        call("POST", "/api/manage", JSONObject().put("action", "save").put("id", id).put("data", input)) { JobsResult.Success(it) }
 
     override suspend fun assignJob(
         id: String,
@@ -475,6 +492,7 @@ object JobsApi : JobsGateway {
 
     private suspend fun <T> call(method: String, path: String, body: JSONObject?, parse: (String) -> JobsResult<T>): JobsResult<T> =
         withContext(Dispatchers.IO) {
+            if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") return@withContext JobsResult.AuthRequired
             val endpoint = BASE + path
             if (!TrustedOriginPolicy.isTrustedOrigin(endpoint)) return@withContext JobsResult.Failure("Untrusted endpoint.")
             var connection: HttpsURLConnection? = null

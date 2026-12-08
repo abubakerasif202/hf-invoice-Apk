@@ -67,6 +67,7 @@ object ApiClient {
         parse: (String) -> T,
         sessionCookie: String?
     ): ApiResult<T> = withContext(Dispatchers.IO) {
+        if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") return@withContext ApiResult.AuthRequired
         val endpoint = BASE_URL + path
         if (!TrustedOriginPolicy.isTrustedOrigin(endpoint)) {
             return@withContext ApiResult.Forbidden("Untrusted endpoint.")
@@ -132,6 +133,7 @@ object ApiClient {
     }
 
     suspend fun clearSessionCookies() = withContext(Dispatchers.Main.immediate) {
+        if (com.hfremovalsadelaide.invoices.BuildConfig.BUILD_TYPE == "qa") return@withContext
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return@withContext
         suspendCancellableCoroutine { continuation ->
             runCatching {
